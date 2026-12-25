@@ -1,0 +1,232 @@
+package download
+
+// Added in this fork of Gopeed (25 December 2026): "Unpack" and "Unpack and delete" for
+// finished downloads, torrents included.
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/GopeedLab/gopeed/pkg/base"
+)
+
+var (
+	ErrUnpackNoArchive = errors.New("there is no archive in this download")
+	ErrUnpackBusy      = errors.New("this download is already being unpacked")
+)
+
+type UnpackRequest struct {
+	IDs      []string `json:"ids"`
+	Delete   bool     `json:"delete"`
+	Password string   `json:"password"`
+}
+
+type unpackJob struct {
+	first  string
+	owners []*Task
+}
+
+func (d *Downloader) reportUnpack(task *Task) unpackProgress {
+	return func(done, total int) {
+		if total > 0 {
+			task.Progress.ExtractProgress = done * 100 / total
+			d.emit(EventKeyProgress, task)
+		}
+	}
+}
+
+func (d *Downloader) handleUnpacked(task *Task, result *unpackResult, err error, deleteAfter bool) {
+	var volumes []string
+	kept := ""
+	if result != nil {
+		if result.KeepReason == "" {
+			volumes = result.Volumes
+		} else {
+			kept = result.KeepReason
+		}
+	}
+	d.handleExtractionResult(task, err, volumes, deleteAfter)
+	if err == nil && deleteAfter && kept != "" {
+		task.Progress.ExtractMessage = kept
+		d.emit(EventKeyProgress, task)
+		d.putTaskRecord(task, task.clone())
+	}
+}
+
+// taskFiles lists the files a download was asked for.
+func taskFiles(task *Task) []string {
+	meta := task.Meta
+	if meta == nil || meta.Res == nil || meta.Opts == nil || len(meta.Res.Files) == 0 {
+		return nil
+	}
+	if meta.Res.Name == "" {
+		return []string{filepath.Clean(meta.SingleFilepath())}
+	}
+	var files []string
+	for i, file := range meta.Res.Files {
+		if len(meta.Opts.SelectFiles) == 0 || slices.Contains(meta.Opts.SelectFiles, i) {
+			files = append(files, filepath.Join(meta.FolderPath(), file.Path, file.Name))
+		}
+	}
+	return files
+}
+
+// Unpack queues the archives of the given downloads and returns how many there are. Anything
+// that would fail straight away (still downloading, no password) is reported now.
+func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
+	ids := d.expandGroupTaskIDs(req.IDs)
+	if len(ids) == 0 {
+		return 0, ErrTaskNotFound
+	}
+	unfinished := map[string]bool{}
+	for _, task := range d.GetTasks() {
+		if d.taskStatus(task) != base.DownloadStatusDone {
+			for _, file := range taskFiles(task) {
+				unfinished[file] = true
+			}
+		}
+	}
+
+	var jobs []*unpackJob
+	byFirst := map[string]*unpackJob{}
+	for _, id := range ids {
+		task := d.GetTask(id)
+		if task == nil {
+			return 0, ErrTaskNotFound
+		}
+		if d.taskStatus(task) != base.DownloadStatusDone {
+			return 0, fmt.Errorf("%q has not finished downloading", task.Name())
+		}
+		if status := task.Progress.ExtractStatus; status == ExtractStatusQueued || status == ExtractStatusExtracting {
+			return 0, ErrUnpackBusy
+		}
+		for _, file := range taskFiles(task) {
+			first, ok := firstVolume(file)
+			if !ok {
+				continue
+			}
+			job := byFirst[first]
+			if job == nil {
+				job = &unpackJob{first: first}
+				byFirst[first] = job
+				jobs = append(jobs, job)
+			}
+			if !slices.Contains(job.owners, task) {
+				job.owners = append(job.owners, task)
+			}
+		}
+	}
+	if len(jobs) == 0 {
+		return 0, ErrUnpackNoArchive
+	}
+
+	for _, job := range jobs {
+		for _, volume := range volumesByName(job.first) {
+			if unfinished[volume] {
+				return 0, fmt.Errorf("%s has not finished downloading", filepath.Base(volume))
+			}
+		}
+		if !pathTaken(job.first) {
+			return 0, fmt.Errorf("%s is missing", filepath.Base(job.first))
+		}
+		if err := checkPassword(job.first, req.Password); err != nil {
+			return 0, err
+		}
+	}
+
+	var owners []*Task
+	for _, job := range jobs {
+		for _, task := range job.owners {
+			if !slices.Contains(owners, task) {
+				owners = append(owners, task)
+			}
+		}
+	}
+	for _, task := range owners {
+		d.setUnpackState(task, ExtractStatusQueued, 0, "")
+	}
+
+	job := NewExtractionJob("unpack:"+owners[0].ID, func() {
+		d.runUnpack(jobs, owners, req.Delete, req.Password)
+	})
+	go GetExtractionQueue().Enqueue(job)
+	return len(jobs), nil
+}
+
+func (d *Downloader) setUnpackState(task *Task, status ExtractStatus, progress int, message string) {
+	task.Progress.ExtractStatus = status
+	task.Progress.ExtractProgress = progress
+	task.Progress.ExtractMessage = message
+	d.emit(EventKeyProgress, task)
+	d.putTaskRecord(task, task.clone())
+}
+
+func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bool, password string) {
+	failed := map[*Task]string{}
+	kept := map[*Task]string{}
+	for i, job := range jobs {
+		for _, task := range job.owners {
+			d.setUnpackState(task, ExtractStatusExtracting, i*100/len(jobs), "")
+		}
+		result, err := unpackArchive(job.first, password, func(done, total int) {
+			if total <= 0 {
+				return
+			}
+			percent := (i*100 + done*100/total) / len(jobs)
+			for _, task := range job.owners {
+				task.Progress.ExtractProgress = percent
+				d.emit(EventKeyProgress, task)
+			}
+		})
+		reason := ""
+		if err != nil {
+			d.Logger.Error().Err(err).Msgf("unpack failed: %s", job.first)
+			reason = filepath.Base(job.first) + ": " + err.Error()
+		} else if deleteAfter {
+			if reason = result.KeepReason; reason == "" {
+				for _, task := range job.owners {
+					d.stopSeeding(task)
+				}
+				reason = removeArchive(result.Volumes)
+			}
+		}
+		if reason == "" {
+			continue
+		}
+		for _, task := range job.owners {
+			if err != nil {
+				failed[task] = reason
+			} else {
+				kept[task] = reason
+			}
+		}
+	}
+	for _, task := range owners {
+		if message, ok := failed[task]; ok {
+			d.setUnpackState(task, ExtractStatusError, 0, message)
+		} else {
+			d.setUnpackState(task, ExtractStatusDone, 100, kept[task])
+		}
+	}
+}
+
+// stopSeeding lets go of a finished torrent's files, as reaching the seed ratio would.
+func (d *Downloader) stopSeeding(task *Task) {
+	task.lock.Lock()
+	running, uploading := task.fetcher, task.Uploading
+	task.lock.Unlock()
+	if !uploading || running == nil {
+		return
+	}
+	if err := running.Close(); err != nil {
+		d.Logger.Warn().Err(err).Msgf("stop seeding failed, task id: %s", task.ID)
+		return
+	}
+	// The upload watcher clears the flag; give it a moment so the files are free.
+	for i := 0; i < 50 && task.Uploading; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+}

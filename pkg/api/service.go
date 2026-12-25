@@ -54,6 +54,7 @@ func NewService(downloader *download.Downloader) (*Service, error) {
 		newRoute(http.MethodDelete, "/api/v1/resolve/{id}", service.releaseResolve),
 		newRoute(http.MethodPost, "/api/v1/tasks", service.createTask),
 		newRoute(http.MethodPost, "/api/v1/tasks/batch", service.createTaskBatch),
+		newRoute(http.MethodPost, "/api/v1/tasks/unpack", service.unpackTasks), // added in this fork
 		newRoute(http.MethodPatch, "/api/v1/tasks/{id}", service.patchTask),
 		newRoute(http.MethodPut, "/api/v1/tasks/{id}/pause", service.pauseTask),
 		newRoute(http.MethodPut, "/api/v1/tasks/pause", service.pauseTasks),
@@ -193,6 +194,29 @@ func (s *Service) createTaskBatch(ctx *Context) *Response {
 		return newErrorResponse(err.Error())
 	}
 	return newOKResponse(result)
+}
+
+// unpackTasks was added in this fork.
+func (s *Service) unpackTasks(ctx *Context) *Response {
+	var request download.UnpackRequest
+	if response := decodeRequest(ctx.Body, &request); response != nil {
+		return response
+	}
+	if len(request.IDs) == 0 {
+		return newErrorResponse("param invalid: ids", restmodel.CodeInvalidParam)
+	}
+	archives, err := s.Downloader.Unpack(&request)
+	switch {
+	case errors.Is(err, download.ErrUnpackPasswordNeeded):
+		return newErrorResponse(err.Error(), restmodel.CodeUnpackPassword)
+	case errors.Is(err, download.ErrUnpackWrongPassword):
+		return newErrorResponse(err.Error(), restmodel.CodeUnpackWrongPassword)
+	case errors.Is(err, download.ErrTaskNotFound):
+		return newErrorResponse(err.Error(), restmodel.CodeTaskNotFound)
+	case err != nil:
+		return newErrorResponse(err.Error())
+	}
+	return newOKResponse(map[string]int{"archives": archives})
 }
 
 func (s *Service) patchTask(ctx *Context) *Response {

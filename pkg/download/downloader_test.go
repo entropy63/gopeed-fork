@@ -2487,8 +2487,9 @@ func TestDownloader_AutoExtractWithProgress(t *testing.T) {
 		t.Error("Expected progress to reach 100")
 	}
 
-	// Verify extracted files exist
-	extractedFile := downloadDir + "/test_0.txt"
+	// Verify extracted files exist. This fork puts several files in a folder
+	// named after the archive.
+	extractedFile := downloadDir + "/archive/test_0.txt"
 	if _, err := os.Stat(extractedFile); os.IsNotExist(err) {
 		t.Error("Expected extracted file to exist")
 	}
@@ -2496,6 +2497,11 @@ func TestDownloader_AutoExtractWithProgress(t *testing.T) {
 
 // TestDownloader_AutoExtractWithDeleteAfterExtract tests the auto-extract with DeleteAfterExtract option
 func TestDownloader_AutoExtractWithDeleteAfterExtract(t *testing.T) {
+	// This fork recycles archives instead of deleting them; the test system has
+	// no Recycle Bin.
+	recycleFile = os.Remove
+	defer func() { recycleFile = platformRecycle }()
+
 	// Create a temporary directory for the test
 	tempDir, err := os.MkdirTemp("", "auto_extract_delete_test")
 	if err != nil {
@@ -2572,8 +2578,9 @@ func TestDownloader_AutoExtractWithDeleteAfterExtract(t *testing.T) {
 		t.Error("Expected archive to be deleted after extraction")
 	}
 
-	// Verify extracted files exist
-	extractedFile := downloadDir + "/test_0.txt"
+	// Verify extracted files exist. This fork puts several files in a folder
+	// named after the archive.
+	extractedFile := downloadDir + "/archive/test_0.txt"
 	if _, err := os.Stat(extractedFile); os.IsNotExist(err) {
 		t.Error("Expected extracted file to exist")
 	}
@@ -3459,6 +3466,9 @@ func TestDownloader_HandleExtractionResult_WithDelete(t *testing.T) {
 	initTask(task)
 
 	// Test successful extraction with delete
+	// Changed in this fork: archives go to the Recycle Bin, which tests stand in for.
+	recycleFile = os.Remove
+	defer func() { recycleFile = platformRecycle }()
 	downloader.handleExtractionResult(task, nil, []string{archivePath1, archivePath2}, true)
 
 	if task.Progress.ExtractStatus != ExtractStatusDone {

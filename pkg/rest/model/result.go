@@ -12,6 +12,10 @@ const (
 	CodeInvalidParam RespCode = 1002
 	// CodeTaskNotFound is the error code for task not found
 	CodeTaskNotFound RespCode = 2001
+	// CodeUnpackPassword asks for an archive password (added in this fork)
+	CodeUnpackPassword RespCode = 3001
+	// CodeUnpackWrongPassword says the archive password was wrong (added in this fork)
+	CodeUnpackWrongPassword RespCode = 3002
 )
 
 type Result[T any] struct {

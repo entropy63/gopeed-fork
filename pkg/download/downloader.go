@@ -94,6 +94,8 @@ type Progress struct {
 	ExtractStatus ExtractStatus `json:"extractStatus"`
 	// ExtractProgress is the percentage of extraction completed (0-100)
 	ExtractProgress int `json:"extractProgress"`
+	// ExtractMessage says why unpacking failed or why the archive was kept (added in this fork)
+	ExtractMessage string `json:"extractMessage,omitempty"`
 	// MultiPartBaseName is set for multi-part archives to group related parts
 	MultiPartBaseName string `json:"multiPartBaseName,omitempty"`
 	// MultiPartNumber is the part number for multi-part archives (1-indexed)
@@ -3107,13 +3109,10 @@ func (d *Downloader) performExtraction(task *Task, archivePath string, destDir s
 	d.emit(EventKeyProgress, task)
 	d.putTaskRecord(task, task.clone())
 
-	// Extract the archive
-	extractErr := extractArchive(archivePath, destDir, opts.ArchivePassword, func(extractedFiles int, totalFiles int, progress int) {
-		task.Progress.ExtractProgress = progress
-		d.emit(EventKeyProgress, task)
-	})
+	// Modified from Gopeed: unpack without overwriting, and recycle instead of deleting.
+	result, extractErr := unpackArchive(archivePath, opts.ArchivePassword, d.reportUnpack(task))
 
-	d.handleExtractionResult(task, extractErr, []string{archivePath}, opts.DeleteAfterExtract)
+	d.handleUnpacked(task, result, extractErr, opts.DeleteAfterExtract)
 }
 
 // performMultiPartExtraction performs extraction for a multi-part archive
@@ -3129,16 +3128,10 @@ func (d *Downloader) performMultiPartExtraction(task *Task, firstPartPath string
 
 	d.Logger.Info().Msgf("starting multi-part archive extraction, first part: %s, task id: %s", firstPartPath, task.ID)
 
-	// Extract the multi-part archive
-	extractErr := extractMultiPartArchive(firstPartPath, destDir, opts.ArchivePassword, func(extractedFiles int, totalFiles int, progress int) {
-		task.Progress.ExtractProgress = progress
-		d.emit(EventKeyProgress, task)
-	})
+	// Modified from Gopeed: unpack without overwriting, and recycle instead of deleting.
+	result, extractErr := unpackArchive(firstPartPath, opts.ArchivePassword, d.reportUnpack(task))
 
-	// Collect all part files for potential deletion
-	partFiles := d.collectMultiPartFiles(firstPartPath)
-
-	d.handleExtractionResult(task, extractErr, partFiles, opts.DeleteAfterExtract)
+	d.handleUnpacked(task, result, extractErr, opts.DeleteAfterExtract)
 
 	// Update status for all related multi-part tasks
 	d.updateMultiPartTasksStatus(task, extractErr)
@@ -3265,6 +3258,10 @@ func (d *Downloader) collectZipSplitFiles(dir, baseName string) []string {
 
 // handleExtractionResult handles the result of an extraction operation
 func (d *Downloader) handleExtractionResult(task *Task, extractErr error, archiveFiles []string, deleteAfterExtract bool) {
+	task.Progress.ExtractMessage = ""
+	if extractErr != nil {
+		task.Progress.ExtractMessage = extractErr.Error()
+	}
 	if extractErr != nil {
 		d.Logger.Error().Err(extractErr).Msgf("auto extract archive failed, task id: %s", task.ID)
 		task.Progress.ExtractStatus = ExtractStatusError
@@ -3277,15 +3274,13 @@ func (d *Downloader) handleExtractionResult(task *Task, extractErr error, archiv
 		d.emit(EventKeyProgress, task)
 		d.putTaskRecord(task, task.clone())
 
-		// Delete archive files after successful extraction if enabled
+		// Modified from Gopeed: archives go to the Recycle Bin or stay.
 		if deleteAfterExtract {
-			for _, archiveFile := range archiveFiles {
-				deleteErr := os.Remove(archiveFile)
-				if deleteErr != nil {
-					d.Logger.Error().Err(deleteErr).Msgf("delete archive after extraction failed: %s", archiveFile)
-				} else {
-					d.Logger.Info().Msgf("archive deleted after extraction: %s", archiveFile)
-				}
+			if reason := removeArchive(archiveFiles); reason != "" {
+				d.Logger.Warn().Msgf("archive kept after extraction, task id: %s: %s", task.ID, reason)
+				task.Progress.ExtractMessage = reason
+				d.emit(EventKeyProgress, task)
+				d.putTaskRecord(task, task.clone())
 			}
 		}
 	}
