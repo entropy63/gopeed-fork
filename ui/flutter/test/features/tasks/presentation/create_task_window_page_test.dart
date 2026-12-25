@@ -466,15 +466,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final connectionsInput = find.byKey(const ValueKey('create-task-connections-input'));
-    expect(connectionsInput, findsOneWidget);
-    expect(
-      tester.getSize(connectionsInput).width,
-      tester.getSize(find.byKey(const ValueKey('create-task-rename-input'))).width,
-    );
-    final connectionsField = tester.widget<shad.TextField>(connectionsInput);
-    expect(connectionsField.controller!.text, '12');
-    expect(connectionsField.features.single, isA<shad.InputSpinnerFeature>());
+    // Changed in this fork: the number set in Settings is used, so there is no field here.
+    expect(find.byKey(const ValueKey('create-task-connections-input')), findsNothing);
 
     final advancedSection = find.byKey(const ValueKey('create-task-advanced-section'));
     expect(tester.widget<AnimatedCrossFade>(advancedSection).crossFadeState, CrossFadeState.showSecond);
@@ -1700,7 +1693,8 @@ Future<void> _pumpCreateRoute(WidgetTester tester, CapabilityRegistry registry, 
 
 void _ftpTests() {
   const urlInput = ValueKey('create-task-url-input');
-  const connectionsInput = ValueKey('create-task-connections-input');
+  // Changed in this fork: there is no connections field, so a browser's number stands in for it.
+  final asked64 = CreateTask(opts: Options(extra: OptsExtraHttp(connections: 64).toJson()));
   const tlsSelect = ValueKey('create-task-ftp-tls');
 
   testWidgets('ftp links offer the TLS mode and carry FTP options through resolve', (tester) async {
@@ -1723,7 +1717,7 @@ void _ftpTests() {
         return CreateTaskBatchResult(taskIds: ['ftp-task']);
       })
       ..bind(StorageMethods.saveCreateHistory, (_) => const RpcUnit());
-    await _pumpCreateRoute(tester, registry);
+    await _pumpCreateRoute(tester, registry, initialTask: asked64);
     expect(find.byKey(tlsSelect), findsNothing);
 
     // ftps:// and ftpes:// fix the TLS mode, so only ftp:// offers the select.
@@ -1744,13 +1738,9 @@ void _ftpTests() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(tlsSelect), matching: find.text('Explicit TLS (FTPES)')), findsOneWidget);
 
-    await tester.enterText(find.byKey(connectionsInput), '64');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
-    // The confirm button spins while the resolve dialog is open, so the frames never settle.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byKey(const ValueKey('resolve-create-button')));
+    // Changed in this fork: the link was already looked up in the window, so Confirm adds it.
     await tester.pumpAndSettle();
 
     // The TLS mode travels on the request, so the resolve already uses it.
@@ -1784,7 +1774,6 @@ void _ftpTests() {
       ),
     );
 
-    expect(_fieldText(tester, 'create-task-connections-input'), '6');
     expect(find.descendant(of: find.byKey(tlsSelect), matching: find.text('Implicit TLS (FTPS)')), findsOneWidget);
     await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
@@ -1814,12 +1803,11 @@ void _ftpTests() {
         return CreateTaskBatchResult(taskIds: ['http-task', 'ftp-task']);
       })
       ..bind(StorageMethods.saveCreateHistory, (_) => const RpcUnit());
-    await _pumpCreateRoute(tester, registry);
+    await _pumpCreateRoute(tester, registry, initialTask: asked64);
 
     await tester.enterText(find.byKey(urlInput), 'https://example.com/a.zip\nftpes://files.example/b.iso');
     await tester.pump();
     expect(find.byKey(tlsSelect), findsNothing);
-    await tester.enterText(find.byKey(connectionsInput), '64');
     await tester.pump();
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
@@ -1858,9 +1846,8 @@ void _ftpTests() {
         return CreateTaskBatchResult(taskIds: ['http-task', 'ftp-task']);
       })
       ..bind(StorageMethods.saveCreateHistory, (_) => const RpcUnit());
-    await _pumpCreateRoute(tester, registry);
+    await _pumpCreateRoute(tester, registry, initialTask: asked64);
     await tester.enterText(find.byKey(urlInput), 'https://example.com/a.zip\nftpes://files.example/folder');
-    await tester.enterText(find.byKey(connectionsInput), '64');
     await tester.tap(find.text('Confirm'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

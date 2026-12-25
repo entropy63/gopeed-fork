@@ -268,14 +268,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.state(page), same(pageState));
-      await _openPreview(tester);
+      // Changed in this fork: a single link is looked up in the window itself, so Confirm
+      // adds it without a second dialog.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
       expect(resolutions.map((request) => request.url), [
         'https://example.com/group',
         'https://example.com/other',
         'https://example.com/group',
       ]);
       expect(ReqExtraHttp.fromJson(resolutions.last.extra! as Map<String, dynamic>).header['Cookie'], 'new-intent');
-      await tester.tap(find.byKey(const ValueKey('resolve-create-button')));
+      await _openPreview(tester);
+      expect(find.byKey(const ValueKey('resolve-create-button')), findsNothing);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(groupSubmissions, 2);

@@ -5,8 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gopeed/api/model/create_task.dart';
 import 'package:gopeed/api/model/create_task_batch.dart';
 import 'package:gopeed/api/model/downloader_config.dart';
+import 'package:gopeed/api/model/request.dart';
 import 'package:gopeed/api/model/resolve_result.dart';
 import 'package:gopeed/api/model/resource.dart';
 import 'package:gopeed/core/capabilities/app_capabilities.dart';
@@ -40,8 +42,9 @@ void main() {
   late List<CreateTaskBatch> submitted;
   Completer<ResolveResult>? slow;
   Object? failure;
+  ResolveResult? web;
 
-  Future<void> mount(WidgetTester tester, {bool directByDefault = false}) async {
+  Future<void> mount(WidgetTester tester, {bool directByDefault = false, CreateTask? task}) async {
     tester.view.physicalSize = const Size(900, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -53,7 +56,7 @@ void main() {
       ..bind(GopeedMethods.resolve, (task) {
         resolved.add(task.req!.url);
         if (failure != null) throw failure!;
-        return slow?.future ?? _torrent('r${resolved.length}');
+        return slow?.future ?? web ?? _torrent('r${resolved.length}');
       })
       ..bind(GopeedMethods.releaseResolve, (id) {
         released.add(id);
@@ -67,7 +70,10 @@ void main() {
       initialLocation: '/create',
       routes: [
         GoRoute(path: '/', builder: (_, _) => const SizedBox()),
-        GoRoute(path: '/create', builder: (_, _) => const CreateTaskWindowPage()),
+        GoRoute(
+          path: '/create',
+          builder: (_, _) => CreateTaskWindowPage(initialTask: task),
+        ),
       ],
     );
     addTearDown(router.dispose);
@@ -82,7 +88,11 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (slow == null) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
 
   Future<void> type(WidgetTester tester, String text) async {
@@ -98,6 +108,7 @@ void main() {
     submitted = [];
     slow = null;
     failure = null;
+    web = null;
   });
 
   testWidgets('a magnet lists its files here and only the ticked ones are created', (tester) async {
@@ -150,24 +161,87 @@ void main() {
     expect(submitted, isEmpty);
   });
 
-  testWidgets('changing the link drops the old list and releases it', (tester) async {
+  testWidgets('a torrent shows its files instead of its link', (tester) async {
     await mount(tester);
+    expect(find.byKey(_input), findsOneWidget);
     await type(tester, 'magnet:?xt=urn:btih:one');
-    await type(tester, 'magnet:?xt=urn:btih:two');
-    expect(released, ['r1']);
-    expect(find.text('r2-movie.mkv'), findsOneWidget);
-    expect(find.text('r1-movie.mkv'), findsNothing);
-    await type(tester, 'https://example.com/file.zip');
-    expect(released, ['r1', 'r2']);
-    expect(find.byType(ResolveFileTree), findsNothing);
-    expect(resolved, ['magnet:?xt=urn:btih:one', 'magnet:?xt=urn:btih:two']);
+    expect(find.byKey(_input), findsNothing);
+    expect(find.byKey(const ValueKey('create-task-connections-input')), findsNothing);
   });
 
-  testWidgets('a list that fails can be tried again', (tester) async {
-    failure = StateError('no peers');
+  testWidgets('a magnet handed to the window hides its link while the names load', (tester) async {
+    slow = Completer<ResolveResult>();
+    await mount(
+      tester,
+      task: CreateTask(req: Request(url: 'magnet:?xt=urn:btih:slow')),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(_input), findsNothing);
+    expect(find.byKey(_skip), findsOneWidget);
+    slow!.complete(_torrent('late'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Rename holds the torrent name, and only an edit renames', (tester) async {
     await mount(tester);
     await type(tester, 'magnet:?xt=urn:btih:one');
+    final rename = find.byKey(const ValueKey('create-task-rename-input'));
+    expect(find.descendant(of: rename, matching: find.text('bundle')), findsOneWidget);
+    await tester.tap(find.byKey(_confirm));
+    await tester.pumpAndSettle();
+    expect(submitted.single.reqs!.single.opts!.name, '');
+  });
+
+  testWidgets('an edited name is used', (tester) async {
+    await mount(tester);
+    await type(tester, 'magnet:?xt=urn:btih:one');
+    await tester.enterText(find.byKey(const ValueKey('create-task-rename-input')), 'My files');
+    await tester.pump();
+    await tester.tap(find.byKey(_confirm));
+    await tester.pumpAndSettle();
+    expect(submitted.single.reqs!.single.opts!.name, 'My files');
+    expect(submitted.single.reqs!.single.rid, 'r1');
+  });
+
+  testWidgets('a web link shows its file name and size and needs no second dialog', (tester) async {
+    web = ResolveResult(
+      id: 'web',
+      res: Resource(files: [FileInfo(name: 'setup.exe', size: 2048)]),
+    );
+    await mount(tester);
+    await type(tester, 'https://example.com/download?id=7');
+    final rename = find.byKey(const ValueKey('create-task-rename-input'));
+    expect(find.descendant(of: rename, matching: find.text('setup.exe')), findsOneWidget);
+    expect(find.byKey(const ValueKey('create-task-name-status')), findsOneWidget);
+    expect(find.byKey(_input), findsOneWidget);
+    await tester.tap(find.byKey(_confirm));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('resolve-create-button')), findsNothing);
+    expect(submitted.single.reqs!.single.rid, 'web');
+    expect(submitted.single.reqs!.single.opts!.name, '');
+    expect(resolved, ['https://example.com/download?id=7']);
+  });
+
+  testWidgets('the Downloads shortcut goes back to the default folder', (tester) async {
+    await mount(tester);
+    final directory = find.byKey(const ValueKey('create-task-directory-input'));
+    await tester.enterText(directory, '/elsewhere');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const ValueKey('create-task-category--1')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<shad.TextField>(directory).controller!.text, '/downloads');
+  });
+
+  testWidgets('a list that fails shows the link again and can be tried again', (tester) async {
+    failure = StateError('no peers');
+    await mount(
+      tester,
+      task: CreateTask(req: Request(url: 'magnet:?xt=urn:btih:one')),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
     expect(find.textContaining('no peers'), findsOneWidget);
+    expect(find.byKey(_input), findsOneWidget);
     failure = null;
     await tester.tap(find.byKey(const ValueKey('create-task-files-retry')));
     await tester.pumpAndSettle();

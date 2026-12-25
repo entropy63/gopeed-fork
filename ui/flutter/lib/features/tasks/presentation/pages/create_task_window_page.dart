@@ -30,7 +30,6 @@ import '../../../../shared/widgets/app_choice_segmented_control.dart';
 import '../../../../shared/widgets/app_http_headers_editor.dart';
 import '../../../../shared/widgets/app_form_row.dart';
 import '../../../../shared/widgets/app_form_pair.dart';
-import '../../../../shared/widgets/app_number_input.dart';
 import '../../../../shared/widgets/app_path_picker_field.dart';
 import '../../../../shared/widgets/app_text_field.dart';
 import '../../../../shared/widgets/app_tooltip.dart';
@@ -61,7 +60,9 @@ class CreateTaskWindowPage extends ConsumerStatefulWidget {
 class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   final _urlController = TextEditingController();
   final _renameController = TextEditingController();
-  final _connectionsController = TextEditingController(text: '16');
+  // No field for it in this fork: empty means the number set in Settings. A browser or add-on
+  // that sends its own number is still honoured.
+  final _connectionsController = TextEditingController();
   final _directoryController = TextEditingController();
   final _proxyServerController = TextEditingController();
   final _proxyPortController = TextEditingController();
@@ -124,6 +125,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
 
   String _fileDataUri = '';
   bool _programmaticUrlChange = false;
+
+  /// True when the window was handed the link (browser, file, clipboard) instead of it being typed.
+  bool _linkGiven = false;
+
+  /// The file name the window filled into Rename. Left as it is, nothing is renamed.
+  String _autoName = '';
   String _lastUrlText = '';
 
   // Modified from Gopeed: torrents and magnets show their file list in this
@@ -246,8 +253,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       _initialSize = 0;
       _lastUrlText = urlText;
       _renameController.clear();
+      _autoName = '';
       if (!_programmaticUrlChange && _fileDataUri.isNotEmpty) {
         _fileDataUri = '';
+      }
+      if (!_programmaticUrlChange) {
+        _linkGiven = false;
       }
       if (_inputUrls().length > 1) {
         _checksumHashController.clear();
@@ -293,9 +304,11 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         _httpBody = '';
         _replaceHttpHeaders(const {'User-Agent': '', 'Cookie': '', 'Referer': ''});
         _trackersController.clear();
+        _connectionsController.clear();
         _ftpTls = _ftpTlsNone;
         _protocolTab = 0;
         _urlController.text = req!.url;
+        _linkGiven = true;
         _initialRawUrl = req.rawUrl;
         _initialLabels = req.labels == null ? null : Map<String, String>.of(req.labels!);
         _applyInitialProxy(req.proxy);
@@ -434,64 +447,66 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
                 child: Column(
                   children: [
-                    AppFormRow(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      label: context.l10n.downloadLink,
-                      child: DropTarget(
-                        enable: !_creating,
-                        onDragEntered: (_) => _setDraggingTorrent(true),
-                        onDragExited: (_) => _setDraggingTorrent(false),
-                        onDragDone: (details) {
-                          _setDraggingTorrent(false);
-                          unawaited(_handleDroppedTorrent(details));
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 120),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-                            border: _draggingTorrent ? Border.all(color: palette.brand, width: 2) : null,
-                            color: _draggingTorrent ? palette.filterActiveBg : null,
-                          ),
-                          child: Stack(
-                            children: [
-                              SizedBox(
-                                height: 120,
-                                child: AppTextField(
-                                  key: const ValueKey('create-task-url-input'),
-                                  controller: _urlController,
-                                  hintText: context.l10n.pasteDownloadLinks,
-                                  keyboardType: TextInputType.multiline,
-                                  textInputAction: TextInputAction.newline,
-                                  maxLines: null,
-                                  minLines: null,
-                                  expands: true,
-                                  textAlignVertical: TextAlignVertical.top,
-                                  filled: true,
-                                  border: Border.all(
-                                    color: _draggingTorrent ? palette.brand : palette.border,
-                                    width: _draggingTorrent ? 0 : 1,
+                    if (!_hideLink) ...[
+                      AppFormRow(
+                        direction: stacked ? Axis.vertical : Axis.horizontal,
+                        label: context.l10n.downloadLink,
+                        child: DropTarget(
+                          enable: !_creating,
+                          onDragEntered: (_) => _setDraggingTorrent(true),
+                          onDragExited: (_) => _setDraggingTorrent(false),
+                          onDragDone: (details) {
+                            _setDraggingTorrent(false);
+                            unawaited(_handleDroppedTorrent(details));
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+                              border: _draggingTorrent ? Border.all(color: palette.brand, width: 2) : null,
+                              color: _draggingTorrent ? palette.filterActiveBg : null,
+                            ),
+                            child: Stack(
+                              children: [
+                                SizedBox(
+                                  height: 120,
+                                  child: AppTextField(
+                                    key: const ValueKey('create-task-url-input'),
+                                    controller: _urlController,
+                                    hintText: context.l10n.pasteDownloadLinks,
+                                    keyboardType: TextInputType.multiline,
+                                    textInputAction: TextInputAction.newline,
+                                    maxLines: null,
+                                    minLines: null,
+                                    expands: true,
+                                    textAlignVertical: TextAlignVertical.top,
+                                    filled: true,
+                                    border: Border.all(
+                                      color: _draggingTorrent ? palette.brand : palette.border,
+                                      width: _draggingTorrent ? 0 : 1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
                                   ),
-                                  borderRadius: BorderRadius.circular(4),
                                 ),
-                              ),
-                              Positioned(
-                                right: 8,
-                                bottom: 8,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _MiniInputAction(icon: Icons.folder_open_outlined, onPressed: _pickTorrentFile),
-                                    const SizedBox(width: 6),
-                                    _MiniInputAction(icon: Icons.history, onPressed: _showCreateHistory),
-                                  ],
+                                Positioned(
+                                  right: 8,
+                                  bottom: 8,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _MiniInputAction(icon: Icons.folder_open_outlined, onPressed: _pickTorrentFile),
+                                      const SizedBox(width: 6),
+                                      _MiniInputAction(icon: Icons.history, onPressed: _showCreateHistory),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
+                    ],
                     AppFormRow(
                       direction: stacked ? Axis.vertical : Axis.horizontal,
                       label: context.l10n.rename,
@@ -501,18 +516,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                         hintText: context.l10n.keepOriginalName,
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    AppFormRow(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      label: context.l10n.connections,
-                      child: AppNumberInput(
-                        fieldKey: const ValueKey('create-task-connections-input'),
-                        controller: _connectionsController,
-                        min: 1,
-                        max: _allLinksFtp ? _ftpMaxConnections : 256,
-                        hintText: context.l10n.enterCount,
+                    if (!_showFileList && _previewInput)
+                      AppFormRow(
+                        direction: stacked ? Axis.vertical : Axis.horizontal,
+                        label: '',
+                        child: _buildNameStatus(context, palette),
                       ),
-                    ),
                     if (_hasPlainFtpLink) ...[
                       const SizedBox(height: 16),
                       AppFormRow(
@@ -557,9 +566,20 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                             stacked: stacked,
                             asDefaultPath: _asDefaultPath,
                             canSetAsDefaultPath: _directoryManuallySet,
-                            activeIndex: _activeCategoryIndex,
+                            activeIndex:
+                                _activeCategoryIndex ??
+                                (_sameDirectory(_directoryController.text, _configuredDownloadDirectory)
+                                    ? _downloadsShortcut
+                                    : null),
                             onAsDefaultPathChanged: (value) => setState(() => _asDefaultPath = value),
                             shortcuts: [
+                              // Added in this fork: back to the default download folder.
+                              if (_configuredDownloadDirectory.isNotEmpty)
+                                _DirectoryShortcut(
+                                  index: _downloadsShortcut,
+                                  label: context.l10n.downloadSettings,
+                                  path: _configuredDownloadDirectory,
+                                ),
                               for (final entry in _downloadCategories.indexed)
                                 _DirectoryShortcut(
                                   index: entry.$1,
@@ -583,7 +603,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                         ],
                       ),
                     ),
-                    if (_torrentInput) ...[
+                    if (_showFileList) ...[
                       const SizedBox(height: 16),
                       AppFormRow(
                         direction: stacked ? Axis.vertical : Axis.horizontal,
@@ -964,10 +984,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         if (_asDefaultPath && _sameDirectory(_directoryController.text, _configuredDownloadDirectory)) {
           _asDefaultPath = false;
         }
-        final connections = config.protocolConfig.http.connections;
-        if (connections > 0 && (_connectionsController.text.isEmpty || _connectionsController.text == '16')) {
-          _connectionsController.text = connections.toString();
-        }
         _directDownload = config.extra.defaultDirectDownload;
         _downloadCategories = config.categories.where((category) => !category.isDeleted).toList(growable: false);
       });
@@ -987,6 +1003,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       final protocol = _parseProtocol(value);
       if (protocol != null || _isBtHash(value)) {
         _setUrlText(_normalizeTaskUrl(value));
+        _linkGiven = true;
       }
     } catch (_) {
       // Clipboard access is best-effort and can be denied on some platforms.
@@ -1032,6 +1049,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         _showToast(context.l10n.torrentDataEmpty);
         return;
       }
+      _linkGiven = true;
       _setUrlText(name, fileDataUri: 'data:application/x-bittorrent;base64,${base64Encode(fileBytes)}');
       return;
     }
@@ -1040,11 +1058,15 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       _showToast(context.l10n.torrentPathUnavailable);
       return;
     }
+    _linkGiven = true;
     _setUrlText(filePath);
   }
 
-  bool _isTorrentUrl(String url) =>
-      PendingDownload(id: '', request: Request(url: url), options: api_options.Options()).isBt;
+  bool _isTorrentUrl(String url) => PendingDownload(
+    id: '',
+    request: Request(url: url),
+    options: api_options.Options(),
+  ).isBt;
 
   /// True when every link is a torrent or magnet.
   bool get _torrentInput {
@@ -1055,14 +1077,47 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   bool get _previewReady =>
       _preview.isNotEmpty && _preview.every((source) => source.result != null) && _preview.any((s) => s.hasSelection);
 
+  /// A torrent or magnet shows its files instead of its link. The link stays visible while it
+  /// is being typed, and comes back if the files cannot be listed.
+  bool get _hideLink =>
+      _torrentInput &&
+      !_preview.any((source) => source.resolveError != null) &&
+      (_linkGiven || _preview.isNotEmpty && _preview.every((source) => source.result != null));
+
+  String get _renameValue {
+    final name = _renameController.text.trim();
+    return name == _autoName ? '' : name;
+  }
+
+  bool _isWebLink(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && const {'http', 'https', 'ftp', 'ftps', 'ftpes'}.contains(uri.scheme) && uri.host.isNotEmpty;
+  }
+
+  /// Links that are looked up while the window is open: torrents and magnets for their files,
+  /// and a single web link for its name (unless "Direct download" skips that).
+  bool get _previewInput {
+    if (_torrentInput) return true;
+    final urls = _inputUrls();
+    return !_directDownload &&
+        urls.length == 1 &&
+        _isWebLink(urls.single) &&
+        !_completedSubmissionCounts.containsKey(urls.single);
+  }
+
+  String get _wantedPreviewKey => _previewInput
+      ? jsonEncode([for (final url in _inputUrls()) _buildRequest(url, protocolUrl: _protocolUrlFor(url)).toJson()])
+      : '';
+
+  /// A torrent, or a link that turned out to be a folder, shows the list of its files.
+  bool get _showFileList => _torrentInput || _preview.length == 1 && _preview.single.files.length > 1;
+
   // A microtask, because controllers also change inside setState.
   void _schedulePreviewSync() => scheduleMicrotask(_syncPreview);
 
   void _syncPreview() {
-    if (!mounted) return;
-    final key = _torrentInput
-        ? jsonEncode([for (final url in _inputUrls()) _buildRequest(url, protocolUrl: _protocolUrlFor(url)).toJson()])
-        : '';
+    if (!mounted || _creating) return;
+    final key = _wantedPreviewKey;
     if (key == _previewKey) return;
     _previewTimer?.cancel();
     _releasePreview();
@@ -1077,7 +1132,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   }
 
   Future<void> _startPreview() async {
-    if (!mounted) return;
+    if (!mounted || _creating) return;
     final urls = _inputUrls();
     final sources = [
       for (final entry in urls.indexed)
@@ -1089,7 +1144,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     ];
     _previewService = ref.read(gopeedServiceProvider);
     setState(() => _preview = sources);
-    _growWindow();
+    if (_torrentInput) _growWindow();
     await _resolvePreview(sources);
   }
 
@@ -1102,7 +1157,19 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       await resolving;
       if (!mounted || !identical(_preview, sources)) return;
       setState(() {});
+      if (sources.length == 1) _fillName(source);
     }
+  }
+
+  void _fillName(PendingDownload source) {
+    final result = source.result;
+    if (result == null) return;
+    if (source.files.length > 1) _growWindow();
+    if (_renameController.text.isNotEmpty) return;
+    final folder = result.res.name.trim();
+    final name = folder.isNotEmpty ? folder : (source.files.length == 1 ? source.files.single.name.trim() : '');
+    _autoName = name;
+    _renameController.text = name;
   }
 
   void _releasePreview() {
@@ -1168,6 +1235,22 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     });
   }
 
+  /// Under Rename: that the name is being looked up, then the size.
+  Widget _buildNameStatus(BuildContext context, AppPalette palette) {
+    if (_preview.length != 1 || _preview.single.resolveError != null) return const SizedBox.shrink();
+    final source = _preview.single;
+    final size = source.files.fold<int>(0, (total, file) => total + file.size);
+    final text = source.result == null ? context.l10n.resolvingResource : (size > 0 ? Util.fmtByte(size) : '');
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        text,
+        key: const ValueKey('create-task-name-status'),
+        style: TextStyle(color: palette.textPrimary.withValues(alpha: 0.6), fontSize: 12),
+      ),
+    );
+  }
+
   Widget _buildFileList(BuildContext context, AppPalette palette) {
     final failed = _preview.where((source) => source.resolveError != null).toList();
     final loading = _preview.isEmpty || _preview.any((source) => source.loading);
@@ -1213,7 +1296,10 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     return SizedBox(
       key: const ValueKey('create-task-files'),
       height: 260,
-      child: IgnorePointer(ignoring: _creating, child: Center(child: child)),
+      child: IgnorePointer(
+        ignoring: _creating,
+        child: Center(child: child),
+      ),
     );
   }
 
@@ -1261,7 +1347,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
             request: _buildRequest(entry.$2, protocolUrl: _protocolUrlFor(entry.$2)),
             options: _buildOptions(
               url: _protocolUrlFor(entry.$2),
-              name: urls.length == 1 ? _renameController.text.trim() : '',
+              name: urls.length == 1 ? _renameValue : '',
               omitChecksum: urls.length > 1,
             ),
           ),
@@ -1278,12 +1364,18 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         return;
       }
       if (!mounted) return;
-      if (torrent) {
+      // A link that was already looked up in this window needs no second dialog either.
+      if (torrent || pendingUrls.length == 1 && _previewReady && _previewKey == _wantedPreviewKey) {
         if (await _submitPreview(sources, session) && mounted && session == _createSession) {
           await _finishCreation(session);
         }
         return;
       }
+      // The dialog looks the links up itself, so stop doing it here.
+      _previewTimer?.cancel();
+      _releasePreview();
+      _preview = const [];
+      _previewKey = _wantedPreviewKey;
       final created = await showResolveDownloadsDialog(
         context,
         sources: sources,
@@ -1493,7 +1585,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     }
     return api_options.Options(
       size: urls.length == 1 && _parseProtocol(_protocolUrlFor(urls.first)) == _TaskProtocol.http ? _initialSize : 0,
-      name: name ?? _renameController.text.trim(),
+      name: name ?? _renameValue,
       path: _directoryController.text.trim(),
       asDefaultPath: _asDefaultPath,
       skipAutoCategorize: skipAutoCategorize ?? _directoryManuallySet,
@@ -2180,6 +2272,7 @@ class _SegmentButton extends StatelessWidget {
   }
 }
 
+const _downloadsShortcut = -1;
 const _categoryHighlightDebounce = Duration(milliseconds: 300);
 
 const _advancedExpandDuration = Duration(milliseconds: 220);
