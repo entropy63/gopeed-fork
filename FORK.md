@@ -10,5 +10,6 @@ changes here are under the same licence.
 
 - The official GitHub workflows are replaced by one Windows build, started by hand.
 - Builds of this fork do not check for or install official Gopeed updates.
+- A torrent's or magnet's files are listed in the new-download window, instead of in a second dialog.
 
 Work happens on the `custom` branch; `main` is left as upstream.
