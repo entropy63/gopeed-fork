@@ -20,6 +20,7 @@ import '../../../../api/model/downloader_config.dart';
 import '../../../../api/model/options.dart' as api_options;
 import '../../../../api/model/request.dart';
 import '../../../../core/capabilities/app_capabilities.dart';
+import '../../../../core/capabilities/gopeed_capability.dart';
 import '../../../../core/utils/breakpoints.dart';
 import '../../../../core/utils/text_wrap.dart';
 import '../../../../core/window/app_window_chrome.dart';
@@ -43,6 +44,7 @@ import '../widgets/history_search_field.dart';
 import '../widgets/create_task_action_buttons.dart';
 import '../widgets/create_task_advanced_toggle.dart';
 import '../widgets/resolve_download_dialog.dart';
+import '../widgets/resolve_file_tree.dart';
 
 class CreateTaskWindowPage extends ConsumerStatefulWidget {
   const CreateTaskWindowPage({super.key, this.windowController, this.initialTask, this.onClose, this.modal = false});
@@ -124,11 +126,32 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   bool _programmaticUrlChange = false;
   String _lastUrlText = '';
 
+  // Modified from Gopeed: torrents and magnets show their file list in this
+  // window, instead of in a second dialog after Confirm.
+  List<PendingDownload> _preview = const [];
+  String _previewKey = '';
+  Timer? _previewTimer;
+  GopeedService? _previewService;
+  bool _windowGrown = false;
+
+  /// Requests whose changes make an existing preview stale.
+  List<TextEditingController> get _requestControllers => [
+    _urlController,
+    _trackersController,
+    _proxyServerController,
+    _proxyPortController,
+    _proxyUsernameController,
+    _proxyPasswordController,
+  ];
+
   @override
   void initState() {
     super.initState();
     _urlController.addListener(_handleUrlChanged);
     _directoryController.addListener(_handleDirectoryChanged);
+    for (final controller in _requestControllers) {
+      controller.addListener(_schedulePreviewSync);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final task = widget.initialTask ?? ref.read(pendingCreateTaskProvider);
@@ -154,6 +177,11 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
 
   @override
   void dispose() {
+    for (final controller in _requestControllers) {
+      controller.removeListener(_schedulePreviewSync);
+    }
+    _previewTimer?.cancel();
+    _releasePreview();
     _urlController.removeListener(_handleUrlChanged);
     _urlController.dispose();
     _directoryController.removeListener(_handleDirectoryChanged);
@@ -362,9 +390,14 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => _buildPanel(context, stacked: constraints.maxWidth < Breakpoints.mobile),
-  );
+  Widget build(BuildContext context) {
+    // Catches changes that do not come from a text field, such as the proxy
+    // mode or a task handed over by the browser extension.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPreview());
+    return LayoutBuilder(
+      builder: (context, constraints) => _buildPanel(context, stacked: constraints.maxWidth < Breakpoints.mobile),
+    );
+  }
 
   Widget _buildPanel(BuildContext context, {required bool stacked}) {
     final palette = AppPalette.of(context);
@@ -550,15 +583,24 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    AppFormRow(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      label: context.l10n.directDownload,
-                      child: _DirectDownloadToggle(
-                        value: _directDownload,
-                        onChanged: (value) => setState(() => _directDownload = value),
+                    if (_torrentInput) ...[
+                      const SizedBox(height: 16),
+                      AppFormRow(
+                        direction: stacked ? Axis.vertical : Axis.horizontal,
+                        label: context.l10n.resolvedFiles,
+                        child: _buildFileList(context, palette),
                       ),
-                    ),
+                    ] else ...[
+                      const SizedBox(height: 8),
+                      AppFormRow(
+                        direction: stacked ? Axis.vertical : Axis.horizontal,
+                        label: context.l10n.directDownload,
+                        child: _DirectDownloadToggle(
+                          value: _directDownload,
+                          onChanged: (value) => setState(() => _directDownload = value),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -844,7 +886,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                     CreateTaskActionButtons(
                       submitting: _creating,
                       onCancel: _closeWindow,
-                      onSubmit: _confirm,
+                      onSubmit: !_torrentInput || _previewReady ? _confirm : null,
                       cancelLabel: context.l10n.cancel,
                       submitLabel: context.l10n.confirm,
                       cancelButtonKey: const ValueKey('create-task-cancel-button'),
@@ -1001,7 +1043,181 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     _setUrlText(filePath);
   }
 
-  Future<void> _confirm() async {
+  bool _isTorrentUrl(String url) =>
+      PendingDownload(id: '', request: Request(url: url), options: api_options.Options()).isBt;
+
+  /// True when every link is a torrent or magnet.
+  bool get _torrentInput {
+    final urls = _inputUrls();
+    return urls.isNotEmpty && urls.every(_isTorrentUrl);
+  }
+
+  bool get _previewReady =>
+      _preview.isNotEmpty && _preview.every((source) => source.result != null) && _preview.any((s) => s.hasSelection);
+
+  // A microtask, because controllers also change inside setState.
+  void _schedulePreviewSync() => scheduleMicrotask(_syncPreview);
+
+  void _syncPreview() {
+    if (!mounted) return;
+    final key = _torrentInput
+        ? jsonEncode([for (final url in _inputUrls()) _buildRequest(url, protocolUrl: _protocolUrlFor(url)).toJson()])
+        : '';
+    if (key == _previewKey) return;
+    _previewTimer?.cancel();
+    _releasePreview();
+    setState(() {
+      _previewKey = key;
+      _preview = const [];
+    });
+    if (key.isNotEmpty) {
+      // Wait for typing to stop before asking for the file list.
+      _previewTimer = Timer(const Duration(milliseconds: 400), () => unawaited(_startPreview()));
+    }
+  }
+
+  Future<void> _startPreview() async {
+    if (!mounted) return;
+    final urls = _inputUrls();
+    final sources = [
+      for (final entry in urls.indexed)
+        PendingDownload(
+          id: 'source-${entry.$1}',
+          request: _buildRequest(entry.$2, protocolUrl: _protocolUrlFor(entry.$2)),
+          options: _buildOptions(url: _protocolUrlFor(entry.$2)),
+        ),
+    ];
+    _previewService = ref.read(gopeedServiceProvider);
+    setState(() => _preview = sources);
+    _growWindow();
+    await _resolvePreview(sources);
+  }
+
+  Future<void> _resolvePreview(List<PendingDownload> sources) async {
+    final service = _previewService!;
+    for (final source in sources) {
+      if (!mounted || !identical(_preview, sources)) return;
+      final resolving = source.resolve(service);
+      setState(() {});
+      await resolving;
+      if (!mounted || !identical(_preview, sources)) return;
+      setState(() {});
+    }
+  }
+
+  void _releasePreview() {
+    final service = _previewService;
+    if (service == null) return;
+    for (final source in _preview) {
+      unawaited(source.cancel(service));
+    }
+  }
+
+  /// The separate new-task window is too short for the file list.
+  void _growWindow() {
+    if (_windowGrown || widget.windowController == null) return;
+    _windowGrown = true;
+    unawaited(() async {
+      try {
+        await windowManager.setSize(Size(AppDesignTokens.childWindowSize.width, 800));
+        await windowManager.center();
+      } catch (_) {
+        // The form still scrolls if the window cannot be resized.
+      }
+    }());
+  }
+
+  /// Creates the downloads for the files ticked in the list, with the options
+  /// as they are now.
+  Future<bool> _submitPreview(List<PendingDownload> current, int session) async {
+    if (!_previewReady) return false;
+    for (final source in _preview) {
+      for (final match in current.where((item) => item.request.url == source.request.url)) {
+        source.options = match.options;
+      }
+      source.createError = null;
+    }
+    for (final batch in planDownloads(_preview)) {
+      await batch.submit(_previewService!);
+      if (!mounted) return false;
+      if (session == _createSession && batch.sources.every((source) => source.created)) {
+        for (final source in batch.sources) {
+          _completedSubmissionCounts.update(source.request.url, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+    }
+    final errors = _preview.map((source) => source.createError).whereType<String>().toSet();
+    if (errors.isNotEmpty) {
+      _showToast(errors.join('\n'));
+      return false;
+    }
+    return true;
+  }
+
+  void _setPreviewSelection(Set<PendingFileKey> selection) {
+    setState(() {
+      for (final source in _preview) {
+        if (source.result == null || source.created) continue;
+        source.selected
+          ..clear()
+          ..addAll([
+            for (final (sourceId, index) in selection)
+              if (sourceId == source.id) index,
+          ]);
+      }
+    });
+  }
+
+  Widget _buildFileList(BuildContext context, AppPalette palette) {
+    final failed = _preview.where((source) => source.resolveError != null).toList();
+    final loading = _preview.isEmpty || _preview.any((source) => source.loading);
+    final Widget child;
+    if (failed.isNotEmpty) {
+      child = Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            failed.map((source) => source.resolveError!).toSet().join('\n'),
+            textAlign: TextAlign.center,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: palette.error, fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          OutlineButton(
+            key: const ValueKey('create-task-files-retry'),
+            onPressed: () => unawaited(_resolvePreview(_preview)),
+            child: Text(context.l10n.retry),
+          ),
+        ],
+      );
+    } else if (loading) {
+      child = Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const CircularProgressIndicator(size: 22),
+          const SizedBox(height: 10),
+          Text(context.l10n.resolvingResource, style: TextStyle(color: palette.textPrimary, fontSize: 12)),
+          const SizedBox(height: 10),
+          // Start now with every file, for a magnet whose names are slow.
+          GhostButton(
+            key: const ValueKey('create-task-files-skip'),
+            onPressed: _creating ? null : () => unawaited(_confirm(skipList: true)),
+            child: Text(context.l10n.directDownload),
+          ),
+        ],
+      );
+    } else {
+      child = ResolveFileTree(sources: List.of(_preview), onSelectionChanged: _setPreviewSelection);
+    }
+    return SizedBox(
+      key: const ValueKey('create-task-files'),
+      height: 260,
+      child: IgnorePointer(ignoring: _creating, child: Center(child: child)),
+    );
+  }
+
+  Future<void> _confirm({bool skipList = false}) async {
     if (_creating) {
       return;
     }
@@ -1051,7 +1267,8 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
           ),
       ];
       final service = ref.read(gopeedServiceProvider);
-      if (_directDownload) {
+      final torrent = _torrentInput;
+      if (skipList || (_directDownload && !torrent)) {
         await service.createTaskBatch(
           CreateTaskBatch(
             reqs: [for (final source in sources) CreateTaskBatchItem(req: source.request, opts: source.options)],
@@ -1061,6 +1278,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         return;
       }
       if (!mounted) return;
+      if (torrent) {
+        if (await _submitPreview(sources, session) && mounted && session == _createSession) {
+          await _finishCreation(session);
+        }
+        return;
+      }
       final created = await showResolveDownloadsDialog(
         context,
         sources: sources,

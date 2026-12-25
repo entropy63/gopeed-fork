@@ -16,7 +16,7 @@ class PendingDownload {
 
   final String id;
   final Request request;
-  final Options options;
+  Options options;
   ResolveResult? result;
   String? _resolveID;
   bool _cancelled = false;

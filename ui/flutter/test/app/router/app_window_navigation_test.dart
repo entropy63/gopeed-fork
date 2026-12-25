@@ -222,7 +222,7 @@ void main() {
   );
 
   testWidgets(
-    'file preview can cancel back to the modal and submit the resolved selection',
+    'a magnet shows its files in the new-download window and submits them',
     (tester) async {
       CreateTaskBatch? submitted;
       final registry = CapabilityRegistry(createAppCapabilityCodecs())
@@ -250,19 +250,13 @@ void main() {
         createTask: CreateTask(req: Request(url: 'magnet:?xt=urn:btih:test')),
       );
       await tester.pumpAndSettle();
-      final confirm = find.byKey(const ValueKey('create-task-confirm-button'));
-      await tester.tap(confirm);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('first.zip'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('resolve-cancel-button')));
+      // Modified from Gopeed: the file list is inside the new-download window.
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('app-window-modal')), findsOneWidget);
+      expect(find.text('first.zip'), findsOneWidget);
+      expect(find.byKey(const ValueKey('resolve-create-button')), findsNothing);
       expect(submitted, isNull);
-      await tester.tap(confirm);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const ValueKey('resolve-create-button')));
+      await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
       await tester.pumpAndSettle();
       expect(submitted!.reqs!.single.rid, 'resolved-torrent');
       expect(submitted!.reqs!.single.opts!.selectFiles, [0, 1]);
