@@ -33,6 +33,7 @@ import '../../../../l10n/l10n.dart';
 import '../../../../util/log_util.dart';
 import '../../../../util/package_info.dart';
 import '../../../../util/scheme_register/scheme_register.dart';
+import '../../../../util/take_over.dart';
 import '../../../../util/util.dart';
 import '../../../home/presentation/widgets/primary_rail.dart';
 import '../../application/settings_controller.dart';
@@ -643,6 +644,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               child: _SettingsGroup(
                 children: [
                   if (Util.isWindows())
+                    SettingsItem(
+                      title: context.l10n.takeOver,
+                      subtitle: context.l10n.takeOverHint,
+                      child: shad.Switch(
+                        key: const ValueKey('take-over-switch'),
+                        value: config.extra.takeOver,
+                        onChanged: (value) => unawaited(_setTakeOver(value)),
+                      ),
+                    ),
+                  if (Util.isWindows() && config.extra.takeOver)
                     SettingsItem(
                       title: context.l10n.setAsDefaultBtClient,
                       child: shad.Switch(
@@ -1390,6 +1401,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _runAction(Future<void> Function() action) async {
     try {
       await action();
+    } catch (error) {
+      if (mounted) _toast(error.toString());
+    }
+  }
+
+  // Added in this fork. Turning it off leaves things as they are until the other
+  // Gopeed starts again and takes them back.
+  Future<void> _setTakeOver(bool enabled) async {
+    try {
+      if (enabled) await takeOverSystemLinks(magnet: true);
+      _mutateConfig((config) {
+        config.extra.takeOver = enabled;
+        if (enabled) config.extra.defaultBtClient = true;
+      });
     } catch (error) {
       if (mounted) _toast(error.toString());
     }

@@ -688,5 +688,7 @@
   "afterFailed": "Alınmadı: {error}",
   "afterCountdownTitle": "Bütün endirmələr bitdi",
   "afterSleepCountdown": "Kompüter {seconds} s sonra yuxu rejiminə keçəcək.",
-  "afterShutDownCountdown": "Kompüter {seconds} s sonra sönəcək."
+  "afterShutDownCountdown": "Kompüter {seconds} s sonra sönəcək.",
+  "takeOver": "Brauzer endirmələri və maqnit keçidləri üçün istifadə et",
+  "takeOverHint": "Onları bu kompüterdəki digər Gopeed-dən alır."
 }

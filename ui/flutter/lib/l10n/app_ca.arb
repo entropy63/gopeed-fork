@@ -504,5 +504,7 @@
   "afterFailed": "No ha funcionat: {error}",
   "afterCountdownTitle": "Totes les baixades han acabat",
   "afterSleepCountdown": "L'ordinador se suspendrà d'aquí a {seconds} s.",
-  "afterShutDownCountdown": "L'ordinador s'apagarà d'aquí a {seconds} s."
+  "afterShutDownCountdown": "L'ordinador s'apagarà d'aquí a {seconds} s.",
+  "takeOver": "Usa'l per a les baixades del navegador i els enllaços magnet",
+  "takeOverHint": "Els agafa d'un altre Gopeed d'aquest ordinador."
 }

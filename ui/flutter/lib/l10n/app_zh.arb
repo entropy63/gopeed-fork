@@ -505,5 +505,7 @@
   "afterFailed": "操作失败：{error}",
   "afterCountdownTitle": "所有下载已完成",
   "afterSleepCountdown": "电脑将在 {seconds} 秒后睡眠。",
-  "afterShutDownCountdown": "电脑将在 {seconds} 秒后关机。"
+  "afterShutDownCountdown": "电脑将在 {seconds} 秒后关机。",
+  "takeOver": "用于浏览器下载和磁力链接",
+  "takeOverHint": "从本机的另一个 Gopeed 接管它们。"
 }

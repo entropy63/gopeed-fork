@@ -504,5 +504,7 @@
   "afterFailed": "Olmadı: {error}",
   "afterCountdownTitle": "Tüm indirmeler bitti",
   "afterSleepCountdown": "Bilgisayar {seconds} sn sonra uyuyacak.",
-  "afterShutDownCountdown": "Bilgisayar {seconds} sn sonra kapanacak."
+  "afterShutDownCountdown": "Bilgisayar {seconds} sn sonra kapanacak.",
+  "takeOver": "Tarayıcı indirmeleri ve magnet bağlantıları için kullan",
+  "takeOverHint": "Bunları bu bilgisayardaki diğer Gopeed'den devralır."
 }

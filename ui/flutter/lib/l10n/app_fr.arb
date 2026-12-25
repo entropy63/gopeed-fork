@@ -504,5 +504,7 @@
   "afterFailed": "Échec : {error}",
   "afterCountdownTitle": "Tous les téléchargements sont terminés",
   "afterSleepCountdown": "Le PC passera en veille dans {seconds} s.",
-  "afterShutDownCountdown": "Le PC s'éteindra dans {seconds} s."
+  "afterShutDownCountdown": "Le PC s'éteindra dans {seconds} s.",
+  "takeOver": "Utiliser pour les téléchargements du navigateur et les liens magnet",
+  "takeOverHint": "Les reprend à un autre Gopeed sur ce PC."
 }

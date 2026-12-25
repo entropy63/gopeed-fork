@@ -23,7 +23,7 @@ class AppWindowBootstrap {
     await windowManager.ensureInitialized();
 
     final windowOptions = WindowOptions(
-      title: 'Gopeed',
+      title: 'Gopeed Custom',
       size: const Size(1024, 768),
       center: true,
       skipTaskbar: false,
@@ -127,7 +127,7 @@ class AppWindowBootstrap {
     return switch (type) {
       AppWindowType.createTask => 'Gopeed - ${l10n.create}',
       AppWindowType.downloadProgress => l10n.downloadProgressTitle,
-      _ => 'Gopeed',
+      _ => 'Gopeed Custom',
     };
   }
 

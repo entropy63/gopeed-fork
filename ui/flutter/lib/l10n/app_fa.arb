@@ -504,5 +504,7 @@
   "afterFailed": "انجام نشد: {error}",
   "afterCountdownTitle": "همهٔ دانلودها تمام شد",
   "afterSleepCountdown": "رایانه تا {seconds} ثانیهٔ دیگر به خواب می‌رود.",
-  "afterShutDownCountdown": "رایانه تا {seconds} ثانیهٔ دیگر خاموش می‌شود."
+  "afterShutDownCountdown": "رایانه تا {seconds} ثانیهٔ دیگر خاموش می‌شود.",
+  "takeOver": "استفاده برای دانلودهای مرورگر و پیوندهای مگنت",
+  "takeOverHint": "آن‌ها را از Gopeed دیگر این رایانه می‌گیرد."
 }

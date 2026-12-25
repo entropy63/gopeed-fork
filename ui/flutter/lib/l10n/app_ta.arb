@@ -504,5 +504,7 @@
   "afterFailed": "வேலை செய்யவில்லை: {error}",
   "afterCountdownTitle": "எல்லாப் பதிவிறக்கங்களும் முடிந்தன",
   "afterSleepCountdown": "{seconds} வினாடிகளில் கணினி உறக்கத்திற்குச் செல்லும்.",
-  "afterShutDownCountdown": "{seconds} வினாடிகளில் கணினி அணையும்."
+  "afterShutDownCountdown": "{seconds} வினாடிகளில் கணினி அணையும்.",
+  "takeOver": "உலாவிப் பதிவிறக்கங்களுக்கும் மேக்னட் இணைப்புகளுக்கும் பயன்படுத்து",
+  "takeOverHint": "இந்தக் கணினியில் உள்ள மற்றொரு Gopeed-இடமிருந்து எடுத்துக்கொள்கிறது."
 }

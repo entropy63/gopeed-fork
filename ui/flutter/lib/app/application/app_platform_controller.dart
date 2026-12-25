@@ -23,10 +23,9 @@ import '../../l10n/l10n.dart';
 import '../../shared/widgets/app_toast.dart';
 import '../../util/package_info.dart';
 import '../../util/updater.dart';
+import '../../util/take_over.dart';
 import '../../util/util.dart';
-import '../../util/browser_extension_host/browser_extension_host.dart';
 import '../../util/log_util.dart';
-import '../../util/scheme_register/scheme_register.dart';
 import '../rpc/host_rpc_service.dart';
 import '../router/app_router.dart';
 import 'app_runtime_controller.dart';
@@ -194,7 +193,7 @@ class AppPlatformController extends AsyncNotifier<AppPlatformState> with WindowL
     );
 
     if (!Util.isLinux()) {
-      await trayManager.setToolTip('Gopeed');
+      await trayManager.setToolTip('Gopeed Custom');
     }
     await trayManager.setContextMenu(menu);
     trayManager.removeListener(this);
@@ -231,23 +230,14 @@ class AppPlatformController extends AsyncNotifier<AppPlatformState> with WindowL
   }
 
   Future<void> _initDesktopIntegrations() async {
-    try {
-      registerUrlScheme('gopeed');
-      final runtime = ref.read(appRuntimeControllerProvider).value;
-      if (runtime?.downloaderConfig.extra.defaultBtClient == true) {
-        registerDefaultTorrentClient();
+    // Changed in this fork: nothing is taken over from another Gopeed until chosen.
+    final extra = ref.read(appRuntimeControllerProvider).value?.downloaderConfig.extra;
+    if (extra?.takeOver == true) {
+      try {
+        await takeOverSystemLinks(magnet: extra!.defaultBtClient);
+      } catch (error, stackTrace) {
+        logger.w('browser and link integration failed', error, stackTrace);
       }
-    } catch (error, stackTrace) {
-      logger.w('register scheme failed', error, stackTrace);
-    }
-
-    try {
-      await installHost();
-      for (final browser in Browser.values) {
-        await installManifest(browser);
-      }
-    } catch (error, stackTrace) {
-      logger.w('browser extension host integration failed', error, stackTrace);
     }
 
     try {
@@ -263,7 +253,7 @@ class AppPlatformController extends AsyncNotifier<AppPlatformState> with WindowL
     if (!Util.isWindows() && !Util.isLinux()) {
       return;
     }
-    launchAtStartup.setup(appName: packageInfo.appName, appPath: Platform.resolvedExecutable, args: const ['--hidden']);
+    launchAtStartup.setup(appName: 'Gopeed Custom', appPath: Platform.resolvedExecutable, args: const ['--hidden']);
     _launchAtStartup = await launchAtStartup.isEnabled();
   }
 

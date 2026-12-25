@@ -504,5 +504,7 @@
   "afterFailed": "실패했습니다: {error}",
   "afterCountdownTitle": "모든 다운로드가 완료되었습니다",
   "afterSleepCountdown": "{seconds}초 후 PC가 절전 모드로 전환됩니다.",
-  "afterShutDownCountdown": "{seconds}초 후 PC가 종료됩니다."
+  "afterShutDownCountdown": "{seconds}초 후 PC가 종료됩니다.",
+  "takeOver": "브라우저 다운로드와 마그넷 링크에 사용",
+  "takeOverHint": "이 PC의 다른 Gopeed에서 넘겨받습니다."
 }

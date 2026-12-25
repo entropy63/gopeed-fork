@@ -21,4 +21,13 @@ changes here are under the same licence.
 - A switch in the side bar, "When all downloads finish": Sleep or Shut down (Windows only). One time only,
   after a 60 second countdown with Cancel. Paused downloads hold it up; failed ones and seeding do not.
 
+## Beside an official Gopeed
+
+This build has its own window title (Gopeed Custom), its own pipe and its own data, in the `storage` folder
+beside the program. It leaves browser downloads, gopeed: links and magnet links with the Gopeed that has
+them until "Use for browser downloads and magnet links" is turned on in Settings.
+
+Moving over: close both programs, copy the old program's `storage` folder over this one's, start this one and
+turn that switch on. The list, settings and extensions come with the folder; files stay where they are.
+
 Work happens on the `custom` branch; `main` is left as upstream.

@@ -504,5 +504,7 @@
   "afterFailed": "تعذّر التنفيذ: {error}",
   "afterCountdownTitle": "اكتملت كل التنزيلات",
   "afterSleepCountdown": "سيدخل الكمبيوتر في وضع السكون خلال {seconds} ث.",
-  "afterShutDownCountdown": "سيتم إيقاف تشغيل الكمبيوتر خلال {seconds} ث."
+  "afterShutDownCountdown": "سيتم إيقاف تشغيل الكمبيوتر خلال {seconds} ث.",
+  "takeOver": "استخدامه لتنزيلات المتصفح وروابط المغناطيس",
+  "takeOverHint": "يأخذها من نسخة Gopeed الأخرى على هذا الكمبيوتر."
 }

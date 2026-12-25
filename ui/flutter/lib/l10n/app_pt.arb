@@ -504,5 +504,7 @@
   "afterFailed": "Não funcionou: {error}",
   "afterCountdownTitle": "Todos os downloads terminaram",
   "afterSleepCountdown": "O PC será suspenso em {seconds} s.",
-  "afterShutDownCountdown": "O PC será desligado em {seconds} s."
+  "afterShutDownCountdown": "O PC será desligado em {seconds} s.",
+  "takeOver": "Usar para downloads do navegador e links magnet",
+  "takeOverHint": "Assume-os de outro Gopeed neste PC."
 }

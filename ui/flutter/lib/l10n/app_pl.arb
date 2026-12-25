@@ -504,5 +504,7 @@
   "afterFailed": "Nie udało się: {error}",
   "afterCountdownTitle": "Wszystkie pobrania ukończone",
   "afterSleepCountdown": "Komputer zostanie uśpiony za {seconds} s.",
-  "afterShutDownCountdown": "Komputer wyłączy się za {seconds} s."
+  "afterShutDownCountdown": "Komputer wyłączy się za {seconds} s.",
+  "takeOver": "Używaj do pobrań z przeglądarki i linków magnet",
+  "takeOverHint": "Przejmuje je od innego Gopeed na tym komputerze."
 }

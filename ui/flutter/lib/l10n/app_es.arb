@@ -504,5 +504,7 @@
   "afterFailed": "No funcionó: {error}",
   "afterCountdownTitle": "Todas las descargas han terminado",
   "afterSleepCountdown": "El equipo se suspenderá en {seconds} s.",
-  "afterShutDownCountdown": "El equipo se apagará en {seconds} s."
+  "afterShutDownCountdown": "El equipo se apagará en {seconds} s.",
+  "takeOver": "Usar para descargas del navegador y enlaces magnet",
+  "takeOverHint": "Se los quita a otro Gopeed de este equipo."
 }

@@ -138,8 +138,8 @@ class AppNotificationController extends AsyncNotifier<AppNotificationState> {
     }
 
     final windows = WindowsInitializationSettings(
-      appName: 'Gopeed',
-      appUserModelId: 'com.gopeed.gopeed',
+      appName: 'Gopeed Custom',
+      appUserModelId: 'com.gopeed.custom',
       guid: '3c1bf3f4-3d91-4eaa-a33f-8705e71cf1ce',
       iconPath: windowsIconPath,
     );
@@ -205,9 +205,15 @@ class AppNotificationController extends AsyncNotifier<AppNotificationState> {
       windows: WindowsNotificationDetails(
         actions: [
           if (target != null && target.canOpenFile)
-            WindowsAction(content: locale.openFile, arguments: NotificationActionSpec(id: _openFileAction, path: target.path).encode()),
+            WindowsAction(
+              content: locale.openFile,
+              arguments: NotificationActionSpec(id: _openFileAction, path: target.path).encode(),
+            ),
           if (target != null)
-            WindowsAction(content: locale.openFolder, arguments: NotificationActionSpec(id: _openFolderAction, path: target.path).encode()),
+            WindowsAction(
+              content: locale.openFolder,
+              arguments: NotificationActionSpec(id: _openFolderAction, path: target.path).encode(),
+            ),
         ],
       ),
     );

@@ -504,5 +504,7 @@
   "afterFailed": "Gagal: {error}",
   "afterCountdownTitle": "Semua unduhan selesai",
   "afterSleepCountdown": "PC akan tidur dalam {seconds} dtk.",
-  "afterShutDownCountdown": "PC akan mati dalam {seconds} dtk."
+  "afterShutDownCountdown": "PC akan mati dalam {seconds} dtk.",
+  "takeOver": "Gunakan untuk unduhan peramban dan tautan magnet",
+  "takeOverHint": "Mengambil alih dari Gopeed lain di PC ini."
 }

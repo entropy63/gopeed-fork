@@ -217,6 +217,10 @@ class ExtraConfig {
   bool lastDeleteTaskKeep;
   bool defaultDirectDownload;
   bool defaultBtClient;
+
+  /// Added in this fork: whether it may take the browser extension, gopeed: links
+  /// and magnet links over from another Gopeed on the PC. Off until chosen.
+  bool takeOver;
   bool notifyWhenNewVersion;
   bool desktopNotification;
   bool showDownloadProgressWindow;
@@ -238,6 +242,7 @@ class ExtraConfig {
     this.lastDeleteTaskKeep = true,
     this.defaultDirectDownload = false,
     this.defaultBtClient = true,
+    this.takeOver = false,
     this.notifyWhenNewVersion = true,
     this.desktopNotification = true,
     this.showDownloadProgressWindow = true,

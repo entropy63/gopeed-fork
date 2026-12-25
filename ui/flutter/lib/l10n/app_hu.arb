@@ -504,5 +504,7 @@
   "afterFailed": "Nem sikerült: {error}",
   "afterCountdownTitle": "Minden letöltés elkészült",
   "afterSleepCountdown": "A számítógép {seconds} mp múlva alvó állapotba lép.",
-  "afterShutDownCountdown": "A számítógép {seconds} mp múlva leáll."
+  "afterShutDownCountdown": "A számítógép {seconds} mp múlva leáll.",
+  "takeOver": "Használat böngészős letöltésekhez és magnet linkekhez",
+  "takeOverHint": "Átveszi őket a gépen lévő másik Gopeedtől."
 }

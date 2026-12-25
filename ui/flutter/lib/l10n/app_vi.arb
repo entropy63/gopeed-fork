@@ -504,5 +504,7 @@
   "afterFailed": "Không thành công: {error}",
   "afterCountdownTitle": "Đã tải xong tất cả",
   "afterSleepCountdown": "Máy tính sẽ ngủ sau {seconds} giây.",
-  "afterShutDownCountdown": "Máy tính sẽ tắt sau {seconds} giây."
+  "afterShutDownCountdown": "Máy tính sẽ tắt sau {seconds} giây.",
+  "takeOver": "Dùng cho tải xuống từ trình duyệt và liên kết magnet",
+  "takeOverHint": "Lấy chúng từ một Gopeed khác trên máy này."
 }

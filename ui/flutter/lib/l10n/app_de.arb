@@ -504,5 +504,7 @@
   "afterFailed": "Das hat nicht geklappt: {error}",
   "afterCountdownTitle": "Alle Downloads sind fertig",
   "afterSleepCountdown": "Der PC geht in {seconds} s in den Ruhezustand.",
-  "afterShutDownCountdown": "Der PC fährt in {seconds} s herunter."
+  "afterShutDownCountdown": "Der PC fährt in {seconds} s herunter.",
+  "takeOver": "Für Browser-Downloads und Magnet-Links verwenden",
+  "takeOverHint": "Übernimmt sie von einem anderen Gopeed auf diesem PC."
 }

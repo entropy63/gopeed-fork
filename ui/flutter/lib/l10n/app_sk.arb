@@ -705,5 +705,7 @@
   "afterFailed": "Nepodarilo sa: {error}",
   "afterCountdownTitle": "Všetky sťahovania sú dokončené",
   "afterSleepCountdown": "Počítač sa uspí o {seconds} s.",
-  "afterShutDownCountdown": "Počítač sa vypne o {seconds} s."
+  "afterShutDownCountdown": "Počítač sa vypne o {seconds} s.",
+  "takeOver": "Používať na sťahovanie z prehliadača a magnet odkazy",
+  "takeOverHint": "Preberie ich od iného Gopeedu v tomto počítači."
 }

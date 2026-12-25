@@ -504,5 +504,7 @@
   "afterFailed": "Не получилось: {error}",
   "afterCountdownTitle": "Все загрузки завершены",
   "afterSleepCountdown": "ПК перейдёт в сон через {seconds} с.",
-  "afterShutDownCountdown": "ПК выключится через {seconds} с."
+  "afterShutDownCountdown": "ПК выключится через {seconds} с.",
+  "takeOver": "Использовать для загрузок из браузера и magnet-ссылок",
+  "takeOverHint": "Забирает их у другого Gopeed на этом ПК."
 }

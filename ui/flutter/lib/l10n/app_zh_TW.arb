@@ -505,5 +505,7 @@
   "afterFailed": "操作失敗：{error}",
   "afterCountdownTitle": "所有下載已完成",
   "afterSleepCountdown": "電腦將在 {seconds} 秒後睡眠。",
-  "afterShutDownCountdown": "電腦將在 {seconds} 秒後關機。"
+  "afterShutDownCountdown": "電腦將在 {seconds} 秒後關機。",
+  "takeOver": "用於瀏覽器下載與磁力連結",
+  "takeOverHint": "從本機的另一個 Gopeed 接手。"
 }

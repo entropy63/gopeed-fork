@@ -504,5 +504,7 @@
   "afterFailed": "失敗しました: {error}",
   "afterCountdownTitle": "すべてのダウンロードが完了しました",
   "afterSleepCountdown": "{seconds} 秒後に PC がスリープします。",
-  "afterShutDownCountdown": "{seconds} 秒後に PC がシャットダウンします。"
+  "afterShutDownCountdown": "{seconds} 秒後に PC がシャットダウンします。",
+  "takeOver": "ブラウザーのダウンロードと Magnet リンクに使う",
+  "takeOverHint": "この PC の別の Gopeed から引き継ぎます。"
 }

@@ -90,7 +90,7 @@ class RpcServerHandle {
 
 Future<RpcBinding> defaultHostRpcBinding() async {
   if (Util.isWindows()) {
-    return const RpcBinding(network: 'pipe', address: r'\\.\pipe\gopeed_host');
+    return const RpcBinding(network: 'pipe', address: r'\\.\pipe\gopeed_custom_host');
   }
   return RpcBinding(network: 'unix', address: await Util.homePathJoin('gopeed_host.sock'));
 }
