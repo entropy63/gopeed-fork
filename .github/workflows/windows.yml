@@ -2,6 +2,11 @@
 name: windows
 on:
   workflow_dispatch:
+    inputs:
+      tests_of:
+        description: "Run the tests of this commit instead, for comparison. Nothing is handed back."
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -14,6 +19,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.tests_of }}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.4"
@@ -46,6 +52,7 @@ jobs:
           Compress-Archive -Path "$release\*" -DestinationPath out\gopeed-custom-windows-x64.zip
           (Get-FileHash out\gopeed-custom-windows-x64.zip -Algorithm SHA256).Hash | Tee-Object out\SHA256.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !inputs.tests_of }}
         with:
           name: gopeed-custom-windows-x64
           path: ui/flutter/out/

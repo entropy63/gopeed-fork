@@ -264,6 +264,10 @@ func TestUnpackAndDeleteTorrentSelection(t *testing.T) {
 }
 
 func TestUnpackKeepsTheArchiveWithoutARecycleBin(t *testing.T) {
+	// Stand in for a drive with no Recycle Bin, so that this runs the same on Windows.
+	recycleFile = func(string) error { return errors.New("this drive has no Recycle Bin") }
+	defer func() { recycleFile = platformRecycle }()
+
 	d := newUnpackTestDownloader(t)
 	dir := t.TempDir()
 	makeZip(t, filepath.Join(dir, "a.zip"), "a.txt")
