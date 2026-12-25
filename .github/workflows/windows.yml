@@ -1,0 +1,55 @@
+# Our own build of the modified Gopeed. Started by hand only.
+name: windows
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27.4"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: "3.41.6"
+      - name: Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          go build -tags nosqlite -ldflags="-w -s -X github.com/GopeedLab/gopeed/pkg/base.Version=2.0.0" -buildmode=c-shared -o ui/flutter/windows/libgopeed.dll github.com/GopeedLab/gopeed/bind/desktop
+          go build -ldflags="-w -s" -o ui/flutter/assets/exec/host.exe github.com/GopeedLab/gopeed/cmd/host
+          go build -ldflags="-w -s" -o ui/flutter/assets/exec/updater.exe github.com/GopeedLab/gopeed/cmd/updater
+          cd ui/flutter
+          flutter build windows --dart-define="UPDATE_CHANNEL=none"
+          $release = "build\windows\x64\runner\Release"
+          $cc = (Get-Command -Name (go env CC) -CommandType Application | Select-Object -First 1).Source
+          foreach ($dll in "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll") {
+            $found = ([string](& $cc "-print-file-name=$dll")).Trim()
+            if ($found -eq $dll) { $found = Join-Path (Split-Path -Parent $cc) $dll }
+            Copy-Item -LiteralPath $found -Destination $release
+          }
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "C:\Windows\System32\$dll" $release
+          }
+          Copy-Item ..\..\LICENSE, ..\..\FORK.md $release
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path "$release\*" -DestinationPath out\gopeed-custom-windows-x64.zip
+          (Get-FileHash out\gopeed-custom-windows-x64.zip -Algorithm SHA256).Hash | Tee-Object out\SHA256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gopeed-custom-windows-x64
+          path: ui/flutter/out/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Tests
+        shell: pwsh
+        working-directory: ui/flutter
+        run: flutter test

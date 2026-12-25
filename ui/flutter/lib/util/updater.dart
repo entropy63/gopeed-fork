@@ -58,7 +58,9 @@ Future<void> installUpdater() async {
   );
 }
 
-Future<VersionInfo?> checkUpdate() => AppUpdateClient().check(appVersion);
+// Modified from Gopeed: builds of this fork never update themselves from the
+// official releases, which would replace the fork.
+Future<VersionInfo?> checkUpdate() async => _channelEnv == 'none' ? null : AppUpdateClient().check(appVersion);
 
 /// Package selection belongs to the client, including when the Downloader is remote.
 String appUpdateAssetName(String version, UpdateChannel? channel, String architecture) {
