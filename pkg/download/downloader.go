@@ -134,6 +134,7 @@ type Downloader struct {
 	fetcherMapLock     *sync.RWMutex
 	checkDuplicateLock *sync.Mutex
 	closed             atomic.Bool
+	after              afterState // added in this fork, see after.go
 
 	// claimedExtractions tracks which multi-part archives have been claimed for extraction
 	// Key: fullBaseName (e.g., "/path/archive.7z"), Value: taskID that claimed it

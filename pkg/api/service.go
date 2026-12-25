@@ -55,6 +55,8 @@ func NewService(downloader *download.Downloader) (*Service, error) {
 		newRoute(http.MethodPost, "/api/v1/tasks", service.createTask),
 		newRoute(http.MethodPost, "/api/v1/tasks/batch", service.createTaskBatch),
 		newRoute(http.MethodPost, "/api/v1/tasks/unpack", service.unpackTasks), // added in this fork
+		newRoute(http.MethodGet, "/api/v1/after", service.getAfter),            // added in this fork
+		newRoute(http.MethodPut, "/api/v1/after", service.setAfter),            // added in this fork
 		newRoute(http.MethodPatch, "/api/v1/tasks/{id}", service.patchTask),
 		newRoute(http.MethodPut, "/api/v1/tasks/{id}/pause", service.pauseTask),
 		newRoute(http.MethodPut, "/api/v1/tasks/pause", service.pauseTasks),
@@ -194,6 +196,24 @@ func (s *Service) createTaskBatch(ctx *Context) *Response {
 		return newErrorResponse(err.Error())
 	}
 	return newOKResponse(result)
+}
+
+// getAfter and setAfter were added in this fork: sleep or shut down when downloads finish.
+func (s *Service) getAfter(ctx *Context) *Response {
+	return newOKResponse(s.Downloader.AfterStatus())
+}
+
+func (s *Service) setAfter(ctx *Context) *Response {
+	var request struct {
+		Action download.AfterAction `json:"action"`
+	}
+	if response := decodeRequest(ctx.Body, &request); response != nil {
+		return response
+	}
+	if err := s.Downloader.SetAfter(request.Action); err != nil {
+		return newErrorResponse(err.Error(), restmodel.CodeInvalidParam)
+	}
+	return newOKResponse(s.Downloader.AfterStatus())
 }
 
 // unpackTasks was added in this fork.
