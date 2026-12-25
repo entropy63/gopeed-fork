@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
-import 'package:flutter/widgets.dart' as flutter show Row;
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -497,7 +496,6 @@ void main() {
     expect(find.byKey(const ValueKey('create-task-category-2')), findsOneWidget);
     expect(find.byKey(const ValueKey('create-task-category-3')), findsOneWidget);
     final shortcutRow = find.byKey(const ValueKey('create-task-directory-shortcuts'));
-    expect(tester.getSize(shortcutRow).height, 28);
     final rememberDirectory = find.byKey(const ValueKey('create-task-remember-download-directory-checkbox'));
     final directDownloadCheckbox = find.byKey(const ValueKey('create-task-direct-download-checkbox'));
     final rememberDirectoryRow = find.byKey(const ValueKey('create-task-remember-download-directory'));
@@ -526,13 +524,11 @@ void main() {
     expect(rememberDirectoryText.maxLines, directDownloadText.maxLines);
     expect(rememberDirectoryText.overflow, directDownloadText.overflow);
     expect(tester.widget<shad.IconButton>(directoryPicker).variance, same(shad.ButtonVariance.outline));
-    expect(tester.widget<flutter.Row>(directoryOptionsLayout).mainAxisAlignment, MainAxisAlignment.spaceBetween);
-    expect(tester.getCenter(rememberDirectoryRow).dy, closeTo(tester.getCenter(shortcutRow).dy, 0.5));
+    // Changed in this fork: the folder buttons sit on their own line, so none is cut off.
+    expect(tester.getTopLeft(shortcutRow).dy, greaterThan(tester.getBottomLeft(rememberDirectoryRow).dy));
+    expect(find.descendant(of: shortcutRow, matching: find.byType(Scrollable)), findsNothing);
     expect(tester.getTopRight(directoryOptionsRow).dx, closeTo(tester.getTopRight(directoryComponent).dx, 0.5));
-    expect(
-      tester.getTopRight(find.byKey(const ValueKey('create-task-category-3'))).dx,
-      closeTo(tester.getTopRight(directoryComponent).dx, 0.5),
-    );
+    expect(directoryOptionsLayout, findsOneWidget);
 
     tester.view.physicalSize = const Size(520, 720);
     await tester.pumpAndSettle();
@@ -550,13 +546,6 @@ void main() {
     expect(
       tester.widget<shad.Column>(find.byKey(const ValueKey('create-task-directory-options-layout'))),
       isA<shad.Column>(),
-    );
-
-    tester.view.physicalSize = const Size(720, 720);
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<flutter.Row>(find.byKey(const ValueKey('create-task-directory-options-layout'))).mainAxisAlignment,
-      MainAxisAlignment.spaceBetween,
     );
 
     tester.view.physicalSize = const Size(1024, 720);

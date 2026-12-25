@@ -7,7 +7,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart'
     show Clipboard, FilteringTextInputFormatter, TextInputAction, TextInputType, TextInputFormatter;
-import 'package:flutter/widgets.dart' as flutter show Flexible, Row;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as path;
@@ -563,7 +562,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                           const SizedBox(height: 8),
                           _DirectoryOptions(
                             key: const ValueKey('create-task-directory-options-row'),
-                            stacked: stacked,
                             asDefaultPath: _asDefaultPath,
                             canSetAsDefaultPath: _directoryManuallySet,
                             activeIndex:
@@ -1985,7 +1983,6 @@ class _DirectoryShortcut {
 class _DirectoryOptions extends StatelessWidget {
   const _DirectoryOptions({
     super.key,
-    required this.stacked,
     required this.asDefaultPath,
     required this.canSetAsDefaultPath,
     required this.activeIndex,
@@ -1994,7 +1991,6 @@ class _DirectoryOptions extends StatelessWidget {
     required this.onShortcutSelected,
   });
 
-  final bool stacked;
   final bool asDefaultPath;
 
   /// The global default download directory is only saved for a directory the
@@ -2012,98 +2008,45 @@ class _DirectoryOptions extends StatelessWidget {
       enabled: canSetAsDefaultPath,
       onChanged: onAsDefaultPathChanged,
     );
-    final shortcutList = _DirectoryShortcuts(
-      shortcuts: shortcuts,
-      activeIndex: activeIndex,
-      alignEnd: !stacked,
-      onSelected: onShortcutSelected,
-    );
-
-    if (stacked) {
-      return Column(
-        key: const ValueKey('create-task-directory-options-layout'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: 30,
-            child: Align(alignment: Alignment.centerLeft, child: toggle),
-          ),
-          const SizedBox(height: 8),
-          shortcutList,
-        ],
-      );
-    }
-
-    return SizedBox(
-      height: 30,
-      child: flutter.Row(
-        key: const ValueKey('create-task-directory-options-layout'),
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          toggle,
-          if (shortcuts.isNotEmpty)
-            flutter.Flexible(
-              child: Padding(padding: const EdgeInsetsDirectional.only(start: 16), child: shortcutList),
-            ),
-        ],
-      ),
+    // Changed in this fork: the folder buttons get their own line. With "Downloads" added
+    // they no longer fit beside the checkbox.
+    return Column(
+      key: const ValueKey('create-task-directory-options-layout'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 30,
+          child: Align(alignment: AlignmentDirectional.centerStart, child: toggle),
+        ),
+        const SizedBox(height: 8),
+        _DirectoryShortcuts(shortcuts: shortcuts, activeIndex: activeIndex, onSelected: onShortcutSelected),
+      ],
     );
   }
 }
 
 class _DirectoryShortcuts extends StatelessWidget {
-  const _DirectoryShortcuts({
-    required this.shortcuts,
-    required this.activeIndex,
-    required this.alignEnd,
-    required this.onSelected,
-  });
+  const _DirectoryShortcuts({required this.shortcuts, required this.activeIndex, required this.onSelected});
 
   final List<_DirectoryShortcut> shortcuts;
   final int? activeIndex;
-  final bool alignEnd;
   final ValueChanged<_DirectoryShortcut> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    if (!alignEnd) {
-      return Wrap(
-        key: const ValueKey('create-task-directory-shortcuts'),
-        spacing: AppDesignTokens.space8,
-        runSpacing: AppDesignTokens.space8,
-        children: [
-          for (final shortcut in shortcuts)
-            _DirectoryShortcutButton(
-              key: ValueKey('create-task-category-${shortcut.index}'),
-              shortcut: shortcut,
-              active: shortcut.index == activeIndex,
-              onPressed: () => onSelected(shortcut),
-            ),
-        ],
-      );
-    }
-    return SizedBox(
+    return Wrap(
       key: const ValueKey('create-task-directory-shortcuts'),
-      height: 28,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        reverse: alignEnd,
-        child: Row(
-          key: const ValueKey('create-task-directory-shortcuts-content'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final shortcut in shortcuts) ...[
-              if (shortcut.index != shortcuts.first.index) const SizedBox(width: 6),
-              _DirectoryShortcutButton(
-                key: ValueKey('create-task-category-${shortcut.index}'),
-                shortcut: shortcut,
-                active: shortcut.index == activeIndex,
-                onPressed: () => onSelected(shortcut),
-              ),
-            ],
-          ],
-        ),
-      ),
+      spacing: AppDesignTokens.space8,
+      runSpacing: AppDesignTokens.space8,
+      children: [
+        for (final shortcut in shortcuts)
+          _DirectoryShortcutButton(
+            key: ValueKey('create-task-category-${shortcut.index}'),
+            shortcut: shortcut,
+            active: shortcut.index == activeIndex,
+            onPressed: () => onSelected(shortcut),
+          ),
+      ],
     );
   }
 }
