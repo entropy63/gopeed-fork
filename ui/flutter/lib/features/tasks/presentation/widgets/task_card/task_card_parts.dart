@@ -8,6 +8,7 @@ import '../../../../../shared/widgets/app_tooltip.dart';
 import '../../../../../l10n/l10n.dart';
 import '../../task_record_localizations.dart';
 import '../task_progress_bar.dart';
+import '../../../../../api/model/task.dart' show ExtractStatus;
 
 class TaskCardProgressBar extends StatelessWidget {
   const TaskCardProgressBar({super.key, required this.task, this.height = 2});
@@ -153,6 +154,14 @@ class TaskCardCompletedMeta extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final metaColor = palette.taskMeta;
+    // Unpacking state, added in this fork.
+    final size = task.total ?? task.downloaded;
+    final state = switch (task.extractStatus) {
+      ExtractStatus.queued || ExtractStatus.extracting => '${context.l10n.extracting} ${task.extractProgress}%',
+      ExtractStatus.done => context.l10n.extractDone,
+      ExtractStatus.error => context.l10n.extractError,
+      _ => context.l10n.completed,
+    };
 
     return SizedBox(
       height: 10,
@@ -161,7 +170,7 @@ class TaskCardCompletedMeta extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              task.total ?? task.downloaded,
+              task.extractMessage.isEmpty ? size : '$size · ${task.extractMessage}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: metaColor, fontSize: 10, height: 1),
@@ -180,7 +189,14 @@ class TaskCardCompletedMeta extends StatelessWidget {
             TickDivider(color: palette.progressTrack),
             const SizedBox(width: 8),
           ],
-          Text(context.l10n.completed, style: TextStyle(color: palette.taskMetaSubtle, fontSize: 10, height: 1)),
+          Text(
+            state,
+            style: TextStyle(
+              color: task.extractStatus == ExtractStatus.error ? palette.error : palette.taskMetaSubtle,
+              fontSize: 10,
+              height: 1,
+            ),
+          ),
         ],
       ),
     );

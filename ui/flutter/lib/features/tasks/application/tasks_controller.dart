@@ -123,6 +123,12 @@ class TasksController extends AsyncNotifier<TasksState> {
     await refresh(silent: true);
   }
 
+  Future<int> unpack(List<String> ids, {required bool delete, String password = ''}) async {
+    final count = await ref.read(gopeedServiceProvider).unpackTasks(ids, delete: delete, password: password);
+    await refresh(silent: true);
+    return count;
+  }
+
   Future<TasksState> _fetch() async {
     final tasks = await ref.read(gopeedServiceProvider).getTasks(api_model.Status.values);
     final transferSpeeds = aggregateTaskTransferSpeeds(tasks);

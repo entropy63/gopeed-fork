@@ -133,6 +133,14 @@ void _bindGopeed(CapabilityRegistry registry, _ConfigStore configStore) {
       await api.deleteTasks(_optionalStringList(params['ids']), params['force'] as bool? ?? false);
       return const RpcUnit();
     })
+    ..bind(
+      GopeedMethods.unpackTasks,
+      (params) => api.unpackTasks(
+        (params['ids'] as List).cast<String>(),
+        delete: params['delete'] as bool,
+        password: params['password'] as String,
+      ),
+    )
     ..bind(GopeedMethods.getConfig, (_) => configStore.get())
     ..bind(GopeedMethods.putConfig, (config) async {
       await configStore.put(config);

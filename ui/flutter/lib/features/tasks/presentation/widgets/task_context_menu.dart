@@ -25,6 +25,8 @@ class TaskContextActions {
     required this.onDelete,
     required this.onUpdateUrl,
     required this.onToggleUpdateListener,
+    this.onUnpack,
+    this.onUnpackAndDelete,
   });
 
   final bool selected;
@@ -42,6 +44,10 @@ class TaskContextActions {
   final VoidCallback onDelete;
   final VoidCallback onUpdateUrl;
   final VoidCallback onToggleUpdateListener;
+
+  /// Null when none of the tasks acted on is a finished download with an archive.
+  final VoidCallback? onUnpack;
+  final VoidCallback? onUnpackAndDelete;
 }
 
 class TaskContextMenu extends StatelessWidget {
@@ -89,6 +95,21 @@ class TaskContextMenu extends StatelessWidget {
           child: Text(context.l10n.delete),
         ),
         const shad.MenuDivider(),
+        if (actions.onUnpack != null) ...[
+          shad.MenuButton(
+            key: const ValueKey('task-context-unpack'),
+            leading: const Icon(Icons.unarchive_outlined, size: 16),
+            onPressed: (_) => actions.onUnpack!(),
+            child: Text(context.l10n.unpack),
+          ),
+          shad.MenuButton(
+            key: const ValueKey('task-context-unpack-delete'),
+            leading: const Icon(Icons.auto_delete_outlined, size: 16),
+            onPressed: (_) => actions.onUnpackAndDelete!(),
+            child: Text(context.l10n.unpackAndDelete),
+          ),
+          const shad.MenuDivider(),
+        ],
         shad.MenuButton(
           key: const ValueKey('task-context-update-url'),
           leading: const Icon(Icons.link, size: 16),

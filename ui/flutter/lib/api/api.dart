@@ -26,6 +26,16 @@ class ApiTimeoutException implements Exception {
   String toString() => message;
 }
 
+/// Unpacking needs a password, or the one given was wrong. Added in this fork.
+class UnpackPasswordException implements Exception {
+  const UnpackPasswordException({required this.wrong});
+
+  final bool wrong;
+
+  @override
+  String toString() => wrong ? 'wrong password' : 'a password is needed';
+}
+
 GopeedTransport? _transport;
 
 void setTransportForTesting(GopeedTransport transport) {
@@ -147,6 +157,22 @@ Future<void> deleteTasks(List<String>? ids, bool force) {
     () => _request('api/v1/tasks', method: 'DELETE', queryParameters: {'id': ids, 'force': force}),
     null,
   );
+}
+
+/// Queues the archives of finished tasks and returns how many there are. Added in this fork.
+Future<int> unpackTasks(List<String> ids, {required bool delete, String password = ''}) {
+  return _parse<int>(() async {
+    final response = await _request(
+      'api/v1/tasks/unpack',
+      method: 'POST',
+      data: {'ids': ids, 'delete': delete, 'password': password},
+    );
+    final code = (response as Map<String, dynamic>)['code'];
+    if (code == 3001 || code == 3002) {
+      throw UnpackPasswordException(wrong: code == 3002);
+    }
+    return response;
+  }, (data) => ((data as Map<String, dynamic>)['archives'] as num).toInt());
 }
 
 Future<DownloaderConfig> getConfig() {

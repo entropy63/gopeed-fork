@@ -74,6 +74,7 @@ Progress _$ProgressFromJson(Map<String, dynamic> json) => Progress(
   uploaded: (json['uploaded'] as num).toInt(),
   extractStatus: $enumDecodeNullable(_$ExtractStatusEnumMap, json['extractStatus']) ?? ExtractStatus.none,
   extractProgress: (json['extractProgress'] as num?)?.toInt() ?? 0,
+  extractMessage: json['extractMessage'] as String? ?? '',
 );
 
 Map<String, dynamic> _$ProgressToJson(Progress instance) => <String, dynamic>{
@@ -84,6 +85,7 @@ Map<String, dynamic> _$ProgressToJson(Progress instance) => <String, dynamic>{
   'uploaded': instance.uploaded,
   'extractStatus': _$ExtractStatusEnumMap[instance.extractStatus]!,
   'extractProgress': instance.extractProgress,
+  'extractMessage': instance.extractMessage,
 };
 
 const _$ExtractStatusEnumMap = {

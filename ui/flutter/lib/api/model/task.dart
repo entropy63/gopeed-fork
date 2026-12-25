@@ -81,6 +81,9 @@ class Progress {
   ExtractStatus extractStatus;
   int extractProgress;
 
+  /// Why unpacking failed, or why the archive was kept. Added in this fork.
+  String extractMessage;
+
   Progress({
     required this.used,
     required this.speed,
@@ -89,6 +92,7 @@ class Progress {
     required this.uploaded,
     this.extractStatus = ExtractStatus.none,
     this.extractProgress = 0,
+    this.extractMessage = '',
   });
 
   factory Progress.fromJson(Map<String, dynamic> json) => _$ProgressFromJson(json);

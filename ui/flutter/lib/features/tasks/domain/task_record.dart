@@ -100,6 +100,9 @@ class TaskRecord {
     this.remainingSeconds,
     this.waiting = false,
     this.browserCaptureSession,
+    this.extractStatus = api_task.ExtractStatus.none,
+    this.extractProgress = 0,
+    this.extractMessage = '',
   }) : assert(!uploading || uploadSpeed != null);
 
   final String id;
@@ -127,6 +130,9 @@ class TaskRecord {
   final int? remainingSeconds;
   final bool waiting;
   final String? browserCaptureSession;
+  final api_task.ExtractStatus extractStatus;
+  final int extractProgress;
+  final String extractMessage;
   final List<TaskFileNode> files;
   final bool uploading;
   final bool isFolder;
@@ -141,6 +147,18 @@ class TaskRecord {
   bool get canPause => isGroup ? members.any((task) => task.canPause) : status == TaskStatus.downloading;
   bool get canResume =>
       isGroup ? members.any((task) => task.canResume) : status == TaskStatus.paused || status == TaskStatus.failed;
+
+  /// Whether there is something for "Unpack" to work on. Added in this fork.
+  bool get hasArchive {
+    if (isGroup) return members.any((task) => task.hasArchive);
+    if (!isFolder) return _archiveName.hasMatch(name);
+    return files.any((file) => _archiveName.hasMatch(file.name));
+  }
+
+  static final _archiveName = RegExp(
+    r'\.(zip|rar|7z|tar|tgz|tbz2|txz|tlz4|tsz|tzst|gz|bz2|xz|lz4|sz|zst|br|lz)$|\.(7z|zip)\.\d{3}$|\.[rs]\d\d$',
+    caseSensitive: false,
+  );
 
   bool matchesSearch(String query) =>
       query.isEmpty ||
@@ -194,6 +212,9 @@ class TaskRecord {
       isFolder: task.meta.res?.name.isNotEmpty ?? false,
       protocol: task.protocol,
       requestHeaders: _requestHeaders(task.meta.req.extra),
+      extractStatus: task.progress.extractStatus,
+      extractProgress: task.progress.extractProgress,
+      extractMessage: task.progress.extractMessage,
     );
   }
 }

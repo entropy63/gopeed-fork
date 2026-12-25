@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:gopeed/api/api.dart' show UnpackPasswordException;
 import 'package:gopeed/api/model/task.dart' as api;
 import 'package:gopeed/features/home/presentation/pages/home_page.dart';
 import 'package:gopeed/features/home/presentation/widgets/primary_rail.dart';
@@ -61,6 +62,18 @@ class GroupTasks extends TasksController {
   final paused = <String>[];
   final resumed = <String>[];
   final deleted = <String>[];
+  // Unpacking, added in this fork.
+  final unpacked = <String>[];
+  String? archivePassword;
+
+  @override
+  Future<int> unpack(List<String> ids, {required bool delete, String password = ''}) async {
+    unpacked.add('${ids.join(',')} delete=$delete password=$password');
+    if (archivePassword != null && password != archivePassword) {
+      throw UnpackPasswordException(wrong: password.isNotEmpty);
+    }
+    return ids.length;
+  }
 
   TasksState snapshot() => TasksState(
     tasks: taskRecordsFromApi([
@@ -74,6 +87,11 @@ class GroupTasks extends TasksController {
 
   void rename() {
     name = 'renamed.txt';
+    state = AsyncData(snapshot());
+  }
+
+  void asArchive() {
+    name = 'member.zip';
     state = AsyncData(snapshot());
   }
 
@@ -350,6 +368,59 @@ void main() {
     await tester.tap(pause);
     await settle(tester);
     expect(app.controller.paused, ['child']);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<GroupTasks> openChildMenu(WidgetTester tester, {bool done = true, String? password}) async {
+    final app = await showHome(tester, 1100);
+    app.controller.archivePassword = password;
+    app.controller.asArchive();
+    if (done) app.controller.completeMember();
+    await settle(tester);
+    await tester.tap(find.text('bundle'));
+    await settle(tester);
+    await tester.tapAt(tester.getCenter(card('child')), buttons: kSecondaryMouseButton);
+    await settle(tester);
+    return app.controller;
+  }
+
+  testWidgets('a download that is still running has no Unpack entry', (tester) async {
+    await openChildMenu(tester, done: false);
+    expect(find.byKey(const ValueKey('task-context-unpack')), findsNothing);
+    expect(find.byKey(const ValueKey('task-context-unpack-delete')), findsNothing);
+  });
+
+  for (final (entry, delete) in [('task-context-unpack', false), ('task-context-unpack-delete', true)]) {
+    testWidgets('$entry unpacks the finished archive', (tester) async {
+      final controller = await openChildMenu(tester);
+      await tester.tap(find.byKey(ValueKey(entry)));
+      await settle(tester);
+      expect(controller.unpacked, ['child delete=$delete password=']);
+      expect(find.byKey(const ValueKey('unpack-password-field')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a protected archive asks for its password until it fits', (tester) async {
+    final controller = await openChildMenu(tester, password: 'secret');
+    await tester.tap(find.byKey(const ValueKey('task-context-unpack')));
+    await settle(tester);
+    final field = find.byKey(const ValueKey('unpack-password-field'));
+    expect(field, findsOneWidget);
+    expect(find.text('That password did not work.'), findsNothing);
+
+    for (final password in ['wrong', 'secret']) {
+      await tester.enterText(field, password);
+      await tester.tap(find.byKey(const ValueKey('unpack-password-confirm')));
+      await settle(tester);
+      expect(find.text('That password did not work.'), password == 'wrong' ? findsOneWidget : findsNothing);
+    }
+    expect(field, findsNothing);
+    expect(controller.unpacked, [
+      'child delete=false password=',
+      'child delete=false password=wrong',
+      'child delete=false password=secret',
+    ]);
     expect(tester.takeException(), isNull);
   });
 

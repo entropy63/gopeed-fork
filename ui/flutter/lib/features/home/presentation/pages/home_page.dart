@@ -34,6 +34,8 @@ import '../../../tasks/presentation/widgets/task_empty_state.dart';
 import '../../../tasks/presentation/widgets/task_create_button.dart';
 import '../../../tasks/presentation/widgets/task_file_browser_dialog.dart';
 import '../../../tasks/presentation/widgets/task_update_url_dialog.dart';
+import '../../../tasks/presentation/widgets/unpack_password_dialog.dart';
+import '../../../../api/api.dart' show UnpackPasswordException;
 import '../widgets/primary_rail.dart';
 import '../widgets/tasks_top_bar.dart';
 
@@ -468,6 +470,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   TaskContextActions _taskContextActions(TaskRecord task, {required bool selected, required bool allSelected}) {
+    final unpackable = _unpackableIds(task);
     final listeningForUpdate = ref.read(pendingUpdateTaskProvider)?.id == task.id;
     return TaskContextActions(
       selected: selected,
@@ -494,6 +497,8 @@ class _HomePageState extends ConsumerState<HomePage> {
       onDelete: () => unawaited(_deleteTasks(_contextTaskIds(task))),
       onUpdateUrl: () => unawaited(_showUpdateUrlDialog(task)),
       onToggleUpdateListener: () => _toggleUpdateListener(task),
+      onUnpack: unpackable.isEmpty ? null : () => unawaited(_unpack(_unpackableIds(task), delete: false)),
+      onUnpackAndDelete: unpackable.isEmpty ? null : () => unawaited(_unpack(_unpackableIds(task), delete: true)),
     );
   }
 
@@ -507,6 +512,36 @@ class _HomePageState extends ConsumerState<HomePage> {
       _filteredTasks(ref.read(tasksControllerProvider).value?.tasks ?? const []),
     ).map((item) => item.id).toSet();
     return <String>{..._batchSelection.where(visibleIds.contains), task.id}.toList(growable: false);
+  }
+
+  /// The finished downloads with an archive among the tasks the menu acts on.
+  List<String> _unpackableIds(TaskRecord task) {
+    final ids = _contextTaskIds(task).toSet();
+    return (ref.read(tasksControllerProvider).value?.allTasks ?? const <TaskRecord>[])
+        .where((item) => ids.contains(item.id) && item.status == TaskStatus.completed && item.hasArchive)
+        .map((item) => item.id)
+        .toList(growable: false);
+  }
+
+  Future<void> _unpack(List<String> ids, {required bool delete}) async {
+    var password = '';
+    while (true) {
+      try {
+        await ref.read(tasksControllerProvider.notifier).unpack(ids, delete: delete, password: password);
+        break;
+      } on UnpackPasswordException catch (error) {
+        if (!mounted) return;
+        final entered = await showUnpackPasswordDialog(context, wrong: error.wrong);
+        if (entered == null || !mounted) return;
+        password = entered;
+      } catch (error) {
+        if (mounted) _showToast(error.toString());
+        return;
+      }
+    }
+    if (!mounted) return;
+    _batchSelection.clear();
+    setState(() => _batchMode = false);
   }
 
   Future<void> _runContextTaskAction(TaskRecord task, {required bool pause}) async {
