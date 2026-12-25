@@ -171,6 +171,8 @@ class BtConfig {
   bool seedKeep;
   double seedRatio;
   int seedTime;
+  // Added in this fork: finished torrents stop uploading.
+  bool seedOff;
   bool disableDht;
   bool disablePex;
 
@@ -182,6 +184,7 @@ class BtConfig {
     this.seedKeep = false,
     this.seedRatio = 0,
     this.seedTime = 0,
+    this.seedOff = false,
     this.disableDht = false,
     this.disablePex = false,
   });

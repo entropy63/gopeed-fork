@@ -1013,6 +1013,7 @@ func (fm *FetcherManager) DefaultConfig() any {
 		SeedKeep:   false,
 		SeedRatio:  1.0,
 		SeedTime:   120 * 60,
+		SeedOff:    false,
 		DisableDHT: false,
 		DisablePEX: false,
 	}

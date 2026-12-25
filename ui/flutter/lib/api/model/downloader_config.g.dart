@@ -151,6 +151,7 @@ BtConfig _$BtConfigFromJson(Map<String, dynamic> json) => BtConfig(
   seedKeep: json['seedKeep'] as bool? ?? false,
   seedRatio: (json['seedRatio'] as num?)?.toDouble() ?? 0,
   seedTime: (json['seedTime'] as num?)?.toInt() ?? 0,
+  seedOff: json['seedOff'] as bool? ?? false,
   disableDht: json['disableDht'] as bool? ?? false,
   disablePex: json['disablePex'] as bool? ?? false,
 )..state = BtState.fromJson(json['state'] as Map<String, dynamic>?);
@@ -164,6 +165,7 @@ Map<String, dynamic> _$BtConfigToJson(BtConfig instance) => <String, dynamic>{
   'seedKeep': instance.seedKeep,
   'seedRatio': instance.seedRatio,
   'seedTime': instance.seedTime,
+  'seedOff': instance.seedOff,
   'disableDht': instance.disableDht,
   'disablePex': instance.disablePex,
 };

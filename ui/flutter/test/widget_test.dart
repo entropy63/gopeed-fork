@@ -174,11 +174,9 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        if (!direct) {
-          expect(created, 0);
-          await tester.tap(find.byKey(const ValueKey('resolve-create-button')));
-          await tester.pumpAndSettle();
-        }
+        // Changed in this fork: the link's name is already known in the window, so
+        // Confirm adds it without the second dialog.
+        expect(find.byKey(const ValueKey('resolve-create-button')), findsNothing);
         await tester.pumpAndSettle();
         expect(created, 1);
         expect(router.routeInformationProvider.value.uri.path, '/');
@@ -1682,6 +1680,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // Added in this fork.
+  testWidgets('turning off seeding saves the setting and hides the seeding limits', (tester) async {
+    await _setTestSize(tester, const Size(1024, 900));
+    final controller = FakeSettingsController();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appRuntimeControllerProvider.overrideWith(FakeRuntimeController.new),
+          appPlatformControllerProvider.overrideWith(FakePlatformController.new),
+          settingsControllerProvider.overrideWith(() => controller),
+        ],
+        child: const _SettingsTestApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Downloads'));
+    await tester.pumpAndSettle();
+
+    final seedOff = find.byKey(const ValueKey('bt-seed-off-switch'));
+    final seedRatio = find.byKey(const ValueKey('bt-seed-ratio-input'));
+    await tester.ensureVisible(seedOff);
+    await tester.pumpAndSettle();
+    expect(tester.widget<shad.Switch>(seedOff).value, isFalse);
+    expect(seedRatio, findsOneWidget);
+
+    await tester.tap(seedOff);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(controller.state.requireValue.config.protocolConfig.bt.seedOff, isTrue);
+    expect(seedRatio, findsNothing);
+    expect(find.text('Keep seeding until manually stopped'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('BT settings show a restart message only after an affected auto-save', (tester) async {
     await _setTestSize(tester, const Size(1024, 900));
     final controller = FakeSettingsController()..btRestartRequired = true;
@@ -3123,9 +3155,9 @@ void main() {
     await tester.pumpAndSettle();
     final createDirectoryInput = find.byKey(const ValueKey('create-task-directory-input'));
     final createRenameInput = find.byKey(const ValueKey('create-task-rename-input'));
-    final createConnectionsInput = find.byKey(const ValueKey('create-task-connections-input'));
     expect(tester.getSize(createDirectoryInput).height, tester.getSize(createRenameInput).height);
-    expect(tester.getSize(createConnectionsInput), tester.getSize(createRenameInput));
+    // Changed in this fork: the connections number comes from Settings only.
+    expect(find.byKey(const ValueKey('create-task-connections-input')), findsNothing);
     final createDirectoryField = tester.widget<shad.TextField>(createDirectoryInput);
     final createRenameField = tester.widget<shad.TextField>(
       find.descendant(of: createRenameInput, matching: find.byType(AppTextField)),

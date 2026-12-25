@@ -30,6 +30,9 @@ type config struct {
 	SeedRatio float64 `json:"seedRatio"`
 	// SeedTime is the time in seconds to seed after downloading is complete.
 	SeedTime int64 `json:"seedTime"`
+	// SeedOff (added in this fork) stops a torrent's upload as soon as it has finished,
+	// also after a restart. The downloader acts on it; see pkg/download/seed_off.go.
+	SeedOff bool `json:"seedOff"`
 	// DisableDHT and DisablePEX turn off DHT and PEX peer discovery. Like ListenPort,
 	// they are read when the shared client is built.
 	DisableDHT bool `json:"disableDht"`

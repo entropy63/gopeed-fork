@@ -673,14 +673,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       onChanged: (value) => _mutateConfig((next) => next.protocolConfig.bt.disablePex = !value),
                     ),
                   ),
+                  // Added in this fork.
                   SettingsItem(
-                    title: context.l10n.seedKeep,
+                    title: context.l10n.seedOff,
+                    subtitle: context.l10n.seedOffHint,
                     child: shad.Switch(
-                      value: config.protocolConfig.bt.seedKeep,
-                      onChanged: (value) => _mutateConfig((next) => next.protocolConfig.bt.seedKeep = value),
+                      key: const ValueKey('bt-seed-off-switch'),
+                      value: config.protocolConfig.bt.seedOff,
+                      onChanged: (value) => _mutateConfig((next) => next.protocolConfig.bt.seedOff = value),
                     ),
                   ),
-                  if (!config.protocolConfig.bt.seedKeep) ...[
+                  if (!config.protocolConfig.bt.seedOff)
+                    SettingsItem(
+                      title: context.l10n.seedKeep,
+                      child: shad.Switch(
+                        value: config.protocolConfig.bt.seedKeep,
+                        onChanged: (value) => _mutateConfig((next) => next.protocolConfig.bt.seedKeep = value),
+                      ),
+                    ),
+                  if (!config.protocolConfig.bt.seedOff && !config.protocolConfig.bt.seedKeep) ...[
                     SettingsItem(
                       title: context.l10n.seedRatio,
                       child: _NumberSettingControl(

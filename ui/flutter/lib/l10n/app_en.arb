@@ -182,6 +182,8 @@
   "runAsMenubarAppDesc": "Hide dock icon and run in menubar only",
   "seedConfig": "Seed Config",
   "seedKeep": "Keep seeding until manually stopped",
+  "seedOff": "Turn off seeding",
+  "seedOffHint": "Finished torrents stop uploading. Upload during a download stays on.",
   "seedRatio": "Seed ratio",
   "seedTime": "Seed time (minutes)",
   "enableDht": "Enable DHT",

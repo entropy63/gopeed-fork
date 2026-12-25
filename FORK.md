@@ -16,5 +16,7 @@ changes here are under the same licence.
 - Finished downloads have "Unpack" and "Unpack and delete" in their right-click menu. Nothing is
   overwritten, and a deleted archive goes to the Recycle Bin or is kept. Gopeed's automatic unpacking
   works the same way.
+- A torrent setting, "Turn off seeding" (off by default): finished torrents stop uploading and do not seed
+  again after a restart. Upload during a download stays on.
 
 Work happens on the `custom` branch; `main` is left as upstream.

@@ -226,7 +226,7 @@ func (d *Downloader) stopSeeding(task *Task) {
 		return
 	}
 	// The upload watcher clears the flag; give it a moment so the files are free.
-	for i := 0; i < 50 && task.Uploading; i++ {
+	for i := 0; i < 50 && task.isUploading(); i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
 }

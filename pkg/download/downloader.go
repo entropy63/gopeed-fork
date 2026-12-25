@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -300,6 +301,11 @@ func (d *Downloader) Setup() error {
 					return
 				}
 				if d.taskStatus(task) != base.DownloadStatusDone || !task.Uploading {
+					return
+				}
+				// Changed in this fork: with seeding turned off, nothing seeds again.
+				if task.Protocol == "bt" && d.seedingOff() {
+					d.markNotUploading(task)
 					return
 				}
 				if err := d.restoreTask(task); err != nil {
@@ -1982,6 +1988,10 @@ func (d *Downloader) PutConfig(v *base.DownloaderStoreConfig) error {
 			d.protocolJobs.changed(name)
 		}
 	}
+	// Added in this fork: turning seeding off stops the torrents that are seeding now.
+	if slices.Contains(changedProtocols, "bt") && d.seedingOff() {
+		go d.endAllSeeding()
+	}
 	return nil
 }
 
@@ -2149,6 +2159,7 @@ func (d *Downloader) watch(task *Task, f fetcher.Fetcher) {
 		snapshot := task.clone()
 		task.statusLock.Unlock()
 		d.putTaskRecord(task, snapshot)
+		d.endSeeding(task) // added in this fork
 		d.emit(EventKeyDone, task)
 		d.emit(EventKeyFinally, task, err)
 		d.notifyRunning()
