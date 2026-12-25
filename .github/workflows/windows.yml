@@ -9,6 +9,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 75
     steps:
+      # Some Flutter plugins come from git and have paths longer than Windows allows by default.
+      - run: git config --global core.longpaths true
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -50,6 +52,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Engine tests
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: go test -tags nosqlite ./pkg/download/ ./pkg/api/ ./pkg/rest/
       - name: App tests
