@@ -49,7 +49,11 @@ jobs:
           path: ui/flutter/out/
           if-no-files-found: error
           retention-days: 14
-      - name: Tests
+      - name: Engine tests
+        shell: pwsh
+        run: go test -tags nosqlite ./pkg/download/ ./pkg/api/ ./pkg/rest/
+      - name: App tests
+        if: ${{ !cancelled() }}
         shell: pwsh
         working-directory: ui/flutter
         run: flutter test
