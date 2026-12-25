@@ -489,5 +489,20 @@
   "actions": "Thao tác",
   "taskGroupDeleteImpact": "Ảnh hưởng đến {taskCount} tác vụ tải và {fileCount} tệp.",
   "runInBackground": "Chạy nền",
-  "downloadBackgroundHint": "Đóng cửa sổ này không dừng tải xuống."
+  "downloadBackgroundHint": "Đóng cửa sổ này không dừng tải xuống.",
+  "unpack": "Giải nén",
+  "unpackAndDelete": "Giải nén và xóa",
+  "unpackPasswordTitle": "Mật khẩu tệp nén",
+  "unpackWrongPassword": "Mật khẩu không đúng.",
+  "seedOff": "Tắt seeding",
+  "seedOffHint": "Torrent đã xong sẽ ngừng tải lên. Vẫn tải lên trong lúc đang tải xuống.",
+  "afterTitle": "Khi mọi lượt tải hoàn tất",
+  "afterSleep": "Ngủ",
+  "afterShutDown": "Tắt máy",
+  "afterWaiting": "Đang bật. Chờ tải xong.",
+  "afterPaused": "{count, plural, =1{1 lượt tải tạm dừng đang cản.} other{{count} lượt tải tạm dừng đang cản.}}",
+  "afterFailed": "Không thành công: {error}",
+  "afterCountdownTitle": "Đã tải xong tất cả",
+  "afterSleepCountdown": "Máy tính sẽ ngủ sau {seconds} giây.",
+  "afterShutDownCountdown": "Máy tính sẽ tắt sau {seconds} giây."
 }

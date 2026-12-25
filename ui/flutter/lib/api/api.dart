@@ -175,6 +175,19 @@ Future<int> unpackTasks(List<String> ids, {required bool delete, String password
   }, (data) => ((data as Map<String, dynamic>)['archives'] as num).toInt());
 }
 
+/// The sleep or shut down switch. Added in this fork.
+Future<Map<String, dynamic>> getAfter() {
+  return _parse<Map<String, dynamic>>(() => _request('api/v1/after'), (data) => data as Map<String, dynamic>);
+}
+
+/// Added in this fork. An empty [action] turns the switch off.
+Future<Map<String, dynamic>> setAfter(String action) {
+  return _parse<Map<String, dynamic>>(
+    () => _request('api/v1/after', method: 'PUT', data: {'action': action}),
+    (data) => data as Map<String, dynamic>,
+  );
+}
+
 Future<DownloaderConfig> getConfig() {
   return _parse<DownloaderConfig>(
     () => _request('api/v1/config'),

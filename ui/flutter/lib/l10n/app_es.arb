@@ -489,5 +489,20 @@
   "actions": "Acciones",
   "taskGroupDeleteImpact": "Afecta a {taskCount} descargas y {fileCount} archivos.",
   "runInBackground": "Segundo plano",
-  "downloadBackgroundHint": "La descarga continúa al cerrar esta ventana."
+  "downloadBackgroundHint": "La descarga continúa al cerrar esta ventana.",
+  "unpack": "Extraer",
+  "unpackAndDelete": "Extraer y eliminar",
+  "unpackPasswordTitle": "Contraseña del archivo",
+  "unpackWrongPassword": "La contraseña no es correcta.",
+  "seedOff": "Desactivar la siembra",
+  "seedOffHint": "Los torrents terminados dejan de subir. La subida durante la descarga sigue.",
+  "afterTitle": "Al terminar todas las descargas",
+  "afterSleep": "Suspender",
+  "afterShutDown": "Apagar",
+  "afterWaiting": "Activado. Esperando a que terminen las descargas.",
+  "afterPaused": "{count, plural, =1{1 descarga en pausa lo impide.} other{{count} descargas en pausa lo impiden.}}",
+  "afterFailed": "No funcionó: {error}",
+  "afterCountdownTitle": "Todas las descargas han terminado",
+  "afterSleepCountdown": "El equipo se suspenderá en {seconds} s.",
+  "afterShutDownCountdown": "El equipo se apagará en {seconds} s."
 }

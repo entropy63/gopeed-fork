@@ -489,5 +489,20 @@
   "actions": "操作",
   "taskGroupDeleteImpact": "{taskCount} 件のダウンロードと {fileCount} 個のファイルが対象です。",
   "runInBackground": "バックグラウンド",
-  "downloadBackgroundHint": "このウィンドウを閉じてもダウンロードは続きます。"
+  "downloadBackgroundHint": "このウィンドウを閉じてもダウンロードは続きます。",
+  "unpack": "展開",
+  "unpackAndDelete": "展開して削除",
+  "unpackPasswordTitle": "アーカイブのパスワード",
+  "unpackWrongPassword": "パスワードが違います。",
+  "seedOff": "シードを無効にする",
+  "seedOffHint": "完了した Torrent はアップロードを停止します。ダウンロード中のアップロードは続きます。",
+  "afterTitle": "すべてのダウンロードが終わったら",
+  "afterSleep": "スリープ",
+  "afterShutDown": "シャットダウン",
+  "afterWaiting": "オンです。ダウンロードの完了を待っています。",
+  "afterPaused": "{count, plural, =1{一時停止中の 1 件が実行を止めています。} other{一時停止中の {count} 件が実行を止めています。}}",
+  "afterFailed": "失敗しました: {error}",
+  "afterCountdownTitle": "すべてのダウンロードが完了しました",
+  "afterSleepCountdown": "{seconds} 秒後に PC がスリープします。",
+  "afterShutDownCountdown": "{seconds} 秒後に PC がシャットダウンします。"
 }

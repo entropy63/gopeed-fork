@@ -489,5 +489,20 @@
   "actions": "작업",
   "taskGroupDeleteImpact": "다운로드 {taskCount}개와 파일 {fileCount}개에 영향을 줍니다.",
   "runInBackground": "백그라운드",
-  "downloadBackgroundHint": "이 창을 닫아도 다운로드는 계속됩니다."
+  "downloadBackgroundHint": "이 창을 닫아도 다운로드는 계속됩니다.",
+  "unpack": "압축 풀기",
+  "unpackAndDelete": "압축 풀고 삭제",
+  "unpackPasswordTitle": "압축 파일 암호",
+  "unpackWrongPassword": "암호가 올바르지 않습니다.",
+  "seedOff": "시딩 끄기",
+  "seedOffHint": "완료된 토렌트는 업로드를 멈춥니다. 다운로드 중 업로드는 유지됩니다.",
+  "afterTitle": "모든 다운로드가 끝나면",
+  "afterSleep": "절전",
+  "afterShutDown": "시스템 종료",
+  "afterWaiting": "켜짐. 다운로드 완료를 기다리는 중입니다.",
+  "afterPaused": "{count, plural, =1{일시 중지된 다운로드 1개가 막고 있습니다.} other{일시 중지된 다운로드 {count}개가 막고 있습니다.}}",
+  "afterFailed": "실패했습니다: {error}",
+  "afterCountdownTitle": "모든 다운로드가 완료되었습니다",
+  "afterSleepCountdown": "{seconds}초 후 PC가 절전 모드로 전환됩니다.",
+  "afterShutDownCountdown": "{seconds}초 후 PC가 종료됩니다."
 }

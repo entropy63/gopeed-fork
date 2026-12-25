@@ -24,6 +24,7 @@ import '../../../tasks/application/task_list_navigation.dart';
 import '../../../tasks/application/pending_update_task.dart';
 import '../../../tasks/application/task_batch_selection_controller.dart';
 import '../../../tasks/domain/task_record.dart';
+import '../../../tasks/presentation/widgets/after_downloads.dart';
 import '../../../tasks/presentation/widgets/speed_monitor_card.dart';
 import '../../../tasks/presentation/widgets/task_batch_selection_builder.dart';
 import '../../../tasks/presentation/widgets/task_card/task_card.dart';
@@ -123,9 +124,17 @@ class _HomePageState extends ConsumerState<HomePage> {
               items: navigationItems,
               selectedValue: _activeFilter,
               onSelected: _setActiveFilter,
-              desktopFooter: SpeedMonitorCard(
-                downloadBytesPerSecond: tasksState?.downloadSpeedBytesPerSecond ?? 0,
-                uploadBytesPerSecond: tasksState?.uploadSpeedBytesPerSecond ?? 0,
+              desktopFooter: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const AfterDownloadsCard(),
+                  const SizedBox(height: AppDesignTokens.space8),
+                  SpeedMonitorCard(
+                    downloadBytesPerSecond: tasksState?.downloadSpeedBytesPerSecond ?? 0,
+                    uploadBytesPerSecond: tasksState?.uploadSpeedBytesPerSecond ?? 0,
+                  ),
+                ],
               ),
               child: Padding(
                 padding: EdgeInsets.only(

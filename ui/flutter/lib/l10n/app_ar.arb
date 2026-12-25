@@ -489,5 +489,20 @@
   "actions": "الإجراءات",
   "taskGroupDeleteImpact": "سيؤثر على {taskCount} من مهام التنزيل و{fileCount} من الملفات.",
   "runInBackground": "في الخلفية",
-  "downloadBackgroundHint": "يستمر التنزيل عند إغلاق هذه النافذة."
+  "downloadBackgroundHint": "يستمر التنزيل عند إغلاق هذه النافذة.",
+  "unpack": "فك الضغط",
+  "unpackAndDelete": "فك الضغط والحذف",
+  "unpackPasswordTitle": "كلمة مرور الملف المضغوط",
+  "unpackWrongPassword": "كلمة المرور غير صحيحة.",
+  "seedOff": "إيقاف المشاركة (seeding)",
+  "seedOffHint": "تتوقف التورنتات المكتملة عن الرفع. يستمر الرفع أثناء التنزيل.",
+  "afterTitle": "عند اكتمال كل التنزيلات",
+  "afterSleep": "سكون",
+  "afterShutDown": "إيقاف التشغيل",
+  "afterWaiting": "مفعّل. في انتظار اكتمال التنزيلات.",
+  "afterPaused": "{count, plural, =1{تنزيل واحد متوقف مؤقتًا يؤخر التنفيذ.} other{{count} من التنزيلات المتوقفة مؤقتًا تؤخر التنفيذ.}}",
+  "afterFailed": "تعذّر التنفيذ: {error}",
+  "afterCountdownTitle": "اكتملت كل التنزيلات",
+  "afterSleepCountdown": "سيدخل الكمبيوتر في وضع السكون خلال {seconds} ث.",
+  "afterShutDownCountdown": "سيتم إيقاف تشغيل الكمبيوتر خلال {seconds} ث."
 }

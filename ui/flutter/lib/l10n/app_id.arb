@@ -489,5 +489,20 @@
   "actions": "Tindakan",
   "taskGroupDeleteImpact": "Memengaruhi {taskCount} unduhan dan {fileCount} berkas.",
   "runInBackground": "Latar belakang",
-  "downloadBackgroundHint": "Unduhan tetap berjalan setelah jendela ditutup."
+  "downloadBackgroundHint": "Unduhan tetap berjalan setelah jendela ditutup.",
+  "unpack": "Ekstrak",
+  "unpackAndDelete": "Ekstrak dan hapus",
+  "unpackPasswordTitle": "Kata sandi arsip",
+  "unpackWrongPassword": "Kata sandi salah.",
+  "seedOff": "Matikan seeding",
+  "seedOffHint": "Torrent yang selesai berhenti mengunggah. Unggahan saat mengunduh tetap aktif.",
+  "afterTitle": "Saat semua unduhan selesai",
+  "afterSleep": "Tidur",
+  "afterShutDown": "Matikan",
+  "afterWaiting": "Aktif. Menunggu unduhan selesai.",
+  "afterPaused": "{count, plural, =1{1 unduhan yang dijeda menahannya.} other{{count} unduhan yang dijeda menahannya.}}",
+  "afterFailed": "Gagal: {error}",
+  "afterCountdownTitle": "Semua unduhan selesai",
+  "afterSleepCountdown": "PC akan tidur dalam {seconds} dtk.",
+  "afterShutDownCountdown": "PC akan mati dalam {seconds} dtk."
 }

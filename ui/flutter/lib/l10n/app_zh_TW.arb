@@ -490,5 +490,20 @@
   "actions": "操作",
   "taskGroupDeleteImpact": "將影響 {taskCount} 個下載任務和 {fileCount} 個檔案。",
   "runInBackground": "背景執行",
-  "downloadBackgroundHint": "關閉此視窗不會中斷下載任務。"
+  "downloadBackgroundHint": "關閉此視窗不會中斷下載任務。",
+  "unpack": "解壓縮",
+  "unpackAndDelete": "解壓縮並刪除",
+  "unpackPasswordTitle": "壓縮檔密碼",
+  "unpackWrongPassword": "密碼不正確。",
+  "seedOff": "關閉做種",
+  "seedOffHint": "已完成的種子停止上傳。下載時的上傳保持開啟。",
+  "afterTitle": "全部下載完成後",
+  "afterSleep": "睡眠",
+  "afterShutDown": "關機",
+  "afterWaiting": "已開啟。正在等待下載完成。",
+  "afterPaused": "{count, plural, =1{有 1 個已暫停的下載阻止執行。} other{有 {count} 個已暫停的下載阻止執行。}}",
+  "afterFailed": "操作失敗：{error}",
+  "afterCountdownTitle": "所有下載已完成",
+  "afterSleepCountdown": "電腦將在 {seconds} 秒後睡眠。",
+  "afterShutDownCountdown": "電腦將在 {seconds} 秒後關機。"
 }

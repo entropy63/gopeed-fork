@@ -489,5 +489,20 @@
   "actions": "செயல்கள்",
   "taskGroupDeleteImpact": "{taskCount} பதிவிறக்கங்களையும் {fileCount} கோப்புகளையும் பாதிக்கும்.",
   "runInBackground": "பின்னணியில்",
-  "downloadBackgroundHint": "இந்தச் சாளரத்தை மூடிய பிறகும் பதிவிறக்கம் தொடரும்."
+  "downloadBackgroundHint": "இந்தச் சாளரத்தை மூடிய பிறகும் பதிவிறக்கம் தொடரும்.",
+  "unpack": "பிரித்தெடு",
+  "unpackAndDelete": "பிரித்தெடுத்து நீக்கு",
+  "unpackPasswordTitle": "காப்பகக் கடவுச்சொல்",
+  "unpackWrongPassword": "கடவுச்சொல் தவறு.",
+  "seedOff": "சீடிங்கை அணை",
+  "seedOffHint": "முடிந்த டொரண்டுகள் பதிவேற்றுவதை நிறுத்தும். பதிவிறக்கத்தின்போது பதிவேற்றம் தொடரும்.",
+  "afterTitle": "எல்லாப் பதிவிறக்கங்களும் முடிந்ததும்",
+  "afterSleep": "உறக்கம்",
+  "afterShutDown": "அணை",
+  "afterWaiting": "இயக்கத்தில். பதிவிறக்கங்கள் முடியக் காத்திருக்கிறது.",
+  "afterPaused": "{count, plural, =1{இடைநிறுத்திய 1 பதிவிறக்கம் தடுக்கிறது.} other{இடைநிறுத்திய {count} பதிவிறக்கங்கள் தடுக்கின்றன.}}",
+  "afterFailed": "வேலை செய்யவில்லை: {error}",
+  "afterCountdownTitle": "எல்லாப் பதிவிறக்கங்களும் முடிந்தன",
+  "afterSleepCountdown": "{seconds} வினாடிகளில் கணினி உறக்கத்திற்குச் செல்லும்.",
+  "afterShutDownCountdown": "{seconds} வினாடிகளில் கணினி அணையும்."
 }

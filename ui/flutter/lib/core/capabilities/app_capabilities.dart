@@ -141,6 +141,8 @@ void _bindGopeed(CapabilityRegistry registry, _ConfigStore configStore) {
         password: params['password'] as String,
       ),
     )
+    ..bind(GopeedMethods.getAfter, (_) => api.getAfter())
+    ..bind(GopeedMethods.setAfter, api.setAfter)
     ..bind(GopeedMethods.getConfig, (_) => configStore.get())
     ..bind(GopeedMethods.putConfig, (config) async {
       await configStore.put(config);

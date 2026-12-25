@@ -489,5 +489,20 @@
   "actions": "Accions",
   "taskGroupDeleteImpact": "Afecta {taskCount} baixades i {fileCount} fitxers.",
   "runInBackground": "Segon pla",
-  "downloadBackgroundHint": "Tancar aquesta finestra no atura la baixada."
+  "downloadBackgroundHint": "Tancar aquesta finestra no atura la baixada.",
+  "unpack": "Descomprimeix",
+  "unpackAndDelete": "Descomprimeix i elimina",
+  "unpackPasswordTitle": "Contrasenya de l'arxiu",
+  "unpackWrongPassword": "La contrasenya no és correcta.",
+  "seedOff": "Desactiva la sembra",
+  "seedOffHint": "Els torrents acabats deixen de pujar. La pujada durant la baixada continua.",
+  "afterTitle": "Quan acabin totes les baixades",
+  "afterSleep": "Suspèn",
+  "afterShutDown": "Apaga",
+  "afterWaiting": "Activat. S'espera que acabin les baixades.",
+  "afterPaused": "{count, plural, =1{1 baixada en pausa ho impedeix.} other{{count} baixades en pausa ho impedeixen.}}",
+  "afterFailed": "No ha funcionat: {error}",
+  "afterCountdownTitle": "Totes les baixades han acabat",
+  "afterSleepCountdown": "L'ordinador se suspendrà d'aquí a {seconds} s.",
+  "afterShutDownCountdown": "L'ordinador s'apagarà d'aquí a {seconds} s."
 }

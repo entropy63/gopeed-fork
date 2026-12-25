@@ -489,5 +489,20 @@
   "actions": "Actions",
   "taskGroupDeleteImpact": "Concerne {taskCount} téléchargements et {fileCount} fichiers.",
   "runInBackground": "Arrière-plan",
-  "downloadBackgroundHint": "Le téléchargement continue après la fermeture de cette fenêtre."
+  "downloadBackgroundHint": "Le téléchargement continue après la fermeture de cette fenêtre.",
+  "unpack": "Extraire",
+  "unpackAndDelete": "Extraire et supprimer",
+  "unpackPasswordTitle": "Mot de passe de l'archive",
+  "unpackWrongPassword": "Le mot de passe est incorrect.",
+  "seedOff": "Désactiver le partage",
+  "seedOffHint": "Les torrents terminés n'envoient plus. L'envoi pendant le téléchargement reste actif.",
+  "afterTitle": "Quand tous les téléchargements sont finis",
+  "afterSleep": "Veille",
+  "afterShutDown": "Éteindre",
+  "afterWaiting": "Activé. En attente de la fin des téléchargements.",
+  "afterPaused": "{count, plural, =1{1 téléchargement en pause bloque l'action.} other{{count} téléchargements en pause bloquent l'action.}}",
+  "afterFailed": "Échec : {error}",
+  "afterCountdownTitle": "Tous les téléchargements sont terminés",
+  "afterSleepCountdown": "Le PC passera en veille dans {seconds} s.",
+  "afterShutDownCountdown": "Le PC s'éteindra dans {seconds} s."
 }

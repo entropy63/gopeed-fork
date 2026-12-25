@@ -7,6 +7,7 @@ import '../../../api/model/patch_task.dart';
 import '../../../api/model/task.dart' as api_model;
 import '../../../core/capabilities/app_capabilities.dart';
 import '../domain/task_record.dart';
+import 'after_downloads_controller.dart';
 
 final tasksControllerProvider = AsyncNotifierProvider<TasksController, TasksState>(TasksController.new);
 
@@ -132,6 +133,12 @@ class TasksController extends AsyncNotifier<TasksState> {
   Future<TasksState> _fetch() async {
     final tasks = await ref.read(gopeedServiceProvider).getTasks(api_model.Status.values);
     final transferSpeeds = aggregateTaskTransferSpeeds(tasks);
+    // Added in this fork: the sleep or shut down switch is read with the list.
+    try {
+      await ref.read(afterDownloadsProvider.notifier).refresh();
+    } catch (_) {
+      // The list matters more; the switch is read again in a second.
+    }
     return TasksState(
       tasks: taskRecordsFromApi(tasks)
         ..sort((a, b) {

@@ -489,5 +489,20 @@
   "actions": "Ações",
   "taskGroupDeleteImpact": "Afeta {taskCount} downloads e {fileCount} arquivos.",
   "runInBackground": "Segundo plano",
-  "downloadBackgroundHint": "O download continua após fechar esta janela."
+  "downloadBackgroundHint": "O download continua após fechar esta janela.",
+  "unpack": "Extrair",
+  "unpackAndDelete": "Extrair e excluir",
+  "unpackPasswordTitle": "Senha do arquivo",
+  "unpackWrongPassword": "A senha está incorreta.",
+  "seedOff": "Desativar o seeding",
+  "seedOffHint": "Torrents concluídos param de enviar. O envio durante o download continua.",
+  "afterTitle": "Quando todos os downloads terminarem",
+  "afterSleep": "Suspender",
+  "afterShutDown": "Desligar",
+  "afterWaiting": "Ativado. Aguardando o fim dos downloads.",
+  "afterPaused": "{count, plural, =1{1 download pausado está impedindo.} other{{count} downloads pausados estão impedindo.}}",
+  "afterFailed": "Não funcionou: {error}",
+  "afterCountdownTitle": "Todos os downloads terminaram",
+  "afterSleepCountdown": "O PC será suspenso em {seconds} s.",
+  "afterShutDownCountdown": "O PC será desligado em {seconds} s."
 }

@@ -690,5 +690,20 @@
   "actions": "Akcie",
   "taskGroupDeleteImpact": "Ovplyvní {taskCount} sťahovaní a {fileCount} súborov.",
   "runInBackground": "Na pozadí",
-  "downloadBackgroundHint": "Sťahovanie pokračuje aj po zatvorení okna."
+  "downloadBackgroundHint": "Sťahovanie pokračuje aj po zatvorení okna.",
+  "unpack": "Rozbaliť",
+  "unpackAndDelete": "Rozbaliť a odstrániť",
+  "unpackPasswordTitle": "Heslo k archívu",
+  "unpackWrongPassword": "Heslo nie je správne.",
+  "seedOff": "Vypnúť seedovanie",
+  "seedOffHint": "Dokončené torrenty prestanú odosielať. Odosielanie počas sťahovania zostáva.",
+  "afterTitle": "Po dokončení všetkých sťahovaní",
+  "afterSleep": "Uspať",
+  "afterShutDown": "Vypnúť",
+  "afterWaiting": "Zapnuté. Čaká sa na dokončenie sťahovaní.",
+  "afterPaused": "{count, plural, =1{Bráni tomu 1 pozastavené sťahovanie.} other{Pozastavené sťahovania, ktoré tomu bránia: {count}.}}",
+  "afterFailed": "Nepodarilo sa: {error}",
+  "afterCountdownTitle": "Všetky sťahovania sú dokončené",
+  "afterSleepCountdown": "Počítač sa uspí o {seconds} s.",
+  "afterShutDownCountdown": "Počítač sa vypne o {seconds} s."
 }

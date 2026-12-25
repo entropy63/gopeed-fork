@@ -9,6 +9,43 @@
   "error": "Error",
   "tip": "Tip",
   "confirm": "Confirm",
+  "afterTitle": "When all downloads finish",
+  "afterSleep": "Sleep",
+  "afterShutDown": "Shut down",
+  "afterWaiting": "On. Waiting for downloads to finish.",
+  "afterPaused": "{count, plural, =1{1 paused download is holding it up.} other{{count} paused downloads are holding it up.}}",
+  "@afterPaused": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "afterFailed": "That did not work: {error}",
+  "@afterFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "afterCountdownTitle": "All downloads are finished",
+  "afterSleepCountdown": "The PC will sleep in {seconds} s.",
+  "@afterSleepCountdown": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "afterShutDownCountdown": "The PC will shut down in {seconds} s.",
+  "@afterShutDownCountdown": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
   "unpack": "Unpack",
   "unpackAndDelete": "Unpack and delete",
   "unpackPasswordTitle": "Password for the archive",

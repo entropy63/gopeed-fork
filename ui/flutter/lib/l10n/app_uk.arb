@@ -489,5 +489,20 @@
   "actions": "Дії",
   "taskGroupDeleteImpact": "Вплине на {taskCount} завантажень і {fileCount} файлів.",
   "runInBackground": "У фоні",
-  "downloadBackgroundHint": "Завантаження триватиме після закриття вікна."
+  "downloadBackgroundHint": "Завантаження триватиме після закриття вікна.",
+  "unpack": "Розпакувати",
+  "unpackAndDelete": "Розпакувати й видалити",
+  "unpackPasswordTitle": "Пароль до архіву",
+  "unpackWrongPassword": "Неправильний пароль.",
+  "seedOff": "Вимкнути роздачу",
+  "seedOffHint": "Завершені торенти припиняють віддавати. Віддача під час завантаження лишається.",
+  "afterTitle": "Коли всі завантаження завершаться",
+  "afterSleep": "Сон",
+  "afterShutDown": "Вимкнути",
+  "afterWaiting": "Увімкнено. Очікування завершення завантажень.",
+  "afterPaused": "{count, plural, =1{Заважає 1 призупинене завантаження.} other{Призупинені завантаження, що заважають: {count}.}}",
+  "afterFailed": "Не вдалося: {error}",
+  "afterCountdownTitle": "Усі завантаження завершено",
+  "afterSleepCountdown": "ПК засне через {seconds} с.",
+  "afterShutDownCountdown": "ПК вимкнеться через {seconds} с."
 }

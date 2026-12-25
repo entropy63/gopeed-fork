@@ -490,5 +490,20 @@
   "actions": "操作",
   "taskGroupDeleteImpact": "将影响 {taskCount} 个下载任务和 {fileCount} 个文件。",
   "runInBackground": "后台运行",
-  "downloadBackgroundHint": "关闭此窗口不会中断下载任务。"
+  "downloadBackgroundHint": "关闭此窗口不会中断下载任务。",
+  "unpack": "解压",
+  "unpackAndDelete": "解压并删除",
+  "unpackPasswordTitle": "压缩包密码",
+  "unpackWrongPassword": "密码不正确。",
+  "seedOff": "关闭做种",
+  "seedOffHint": "已完成的种子停止上传。下载时的上传保持开启。",
+  "afterTitle": "全部下载完成后",
+  "afterSleep": "睡眠",
+  "afterShutDown": "关机",
+  "afterWaiting": "已开启。正在等待下载完成。",
+  "afterPaused": "{count, plural, =1{有 1 个已暂停的下载在阻止执行。} other{有 {count} 个已暂停的下载在阻止执行。}}",
+  "afterFailed": "操作失败：{error}",
+  "afterCountdownTitle": "所有下载已完成",
+  "afterSleepCountdown": "电脑将在 {seconds} 秒后睡眠。",
+  "afterShutDownCountdown": "电脑将在 {seconds} 秒后关机。"
 }

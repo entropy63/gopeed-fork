@@ -30,6 +30,8 @@ abstract final class GopeedMethods {
   static const deleteTask = RpcMethod<Map<String, dynamic>, RpcUnit>('gopeed.task.delete');
   static const deleteTasks = RpcMethod<Map<String, dynamic>, RpcUnit>('gopeed.task.deleteBatch');
   static const unpackTasks = RpcMethod<Map<String, dynamic>, int>('gopeed.task.unpack');
+  static const getAfter = RpcMethod<RpcUnit, Map<String, dynamic>>('gopeed.after.get');
+  static const setAfter = RpcMethod<String, Map<String, dynamic>>('gopeed.after.set');
   static const getConfig = RpcMethod<RpcUnit, DownloaderConfig>('gopeed.config.get');
   static const putConfig = RpcMethod<DownloaderConfig, RpcUnit>('gopeed.config.put');
   static const installExtension = RpcMethod<InstallExtension, String>('gopeed.extension.install');
@@ -92,6 +94,10 @@ class GopeedService {
 
   Future<int> unpackTasks(List<String> ids, {required bool delete, String password = ''}) =>
       _invoker.invoke(GopeedMethods.unpackTasks, {'ids': ids, 'delete': delete, 'password': password});
+
+  Future<Map<String, dynamic>> getAfter() => _invoker.invoke(GopeedMethods.getAfter, const RpcUnit());
+
+  Future<Map<String, dynamic>> setAfter(String action) => _invoker.invoke(GopeedMethods.setAfter, action);
 
   Future<DownloaderConfig> getConfig() => _invoker.invoke(GopeedMethods.getConfig, const RpcUnit());
 

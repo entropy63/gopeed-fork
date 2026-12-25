@@ -10,6 +10,7 @@ import '../l10n/l10n.dart';
 import '../shared/theme/app_component_themes.dart';
 import '../shared/theme/app_theme.dart';
 import '../features/auth/application/web_auth_controller.dart';
+import '../features/tasks/presentation/widgets/after_downloads.dart';
 import 'application/app_appearance_controller.dart';
 import 'application/app_runtime_controller.dart';
 import 'rpc/webview_rpc_overlay.dart';
@@ -88,7 +89,15 @@ class _GopeedAppState extends ConsumerState<GopeedApp> with WidgetsBindingObserv
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (context, child) {
-        final content = AppComponentThemes(child: AppWindowFrame(child: child ?? const SizedBox.shrink()));
+        // Added in this fork: the sleep or shut down countdown lies over every page.
+        final content = AppComponentThemes(
+          child: AppWindowFrame(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [child ?? const SizedBox.shrink(), const AfterDownloadsCountdown()],
+            ),
+          ),
+        );
         if (!WebViewRpcService.instance.supported) {
           return content;
         }

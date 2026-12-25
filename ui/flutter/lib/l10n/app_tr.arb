@@ -489,5 +489,20 @@
   "actions": "İşlemler",
   "taskGroupDeleteImpact": "{taskCount} indirmeyi ve {fileCount} dosyayı etkiler.",
   "runInBackground": "Arka plan",
-  "downloadBackgroundHint": "Bu pencere kapatıldığında indirme devam eder."
+  "downloadBackgroundHint": "Bu pencere kapatıldığında indirme devam eder.",
+  "unpack": "Arşivden çıkar",
+  "unpackAndDelete": "Çıkar ve sil",
+  "unpackPasswordTitle": "Arşiv parolası",
+  "unpackWrongPassword": "Parola yanlış.",
+  "seedOff": "Paylaşımı kapat",
+  "seedOffHint": "Biten torrentler yüklemeyi bırakır. İndirme sırasındaki yükleme sürer.",
+  "afterTitle": "Tüm indirmeler bitince",
+  "afterSleep": "Uyku",
+  "afterShutDown": "Kapat",
+  "afterWaiting": "Açık. İndirmelerin bitmesi bekleniyor.",
+  "afterPaused": "{count, plural, =1{Duraklatılmış 1 indirme engelliyor.} other{Duraklatılmış {count} indirme engelliyor.}}",
+  "afterFailed": "Olmadı: {error}",
+  "afterCountdownTitle": "Tüm indirmeler bitti",
+  "afterSleepCountdown": "Bilgisayar {seconds} sn sonra uyuyacak.",
+  "afterShutDownCountdown": "Bilgisayar {seconds} sn sonra kapanacak."
 }

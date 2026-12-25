@@ -489,5 +489,20 @@
   "actions": "Действия",
   "taskGroupDeleteImpact": "Затронет {taskCount} загрузок и {fileCount} файлов.",
   "runInBackground": "В фоне",
-  "downloadBackgroundHint": "Загрузка продолжится после закрытия окна."
+  "downloadBackgroundHint": "Загрузка продолжится после закрытия окна.",
+  "unpack": "Распаковать",
+  "unpackAndDelete": "Распаковать и удалить",
+  "unpackPasswordTitle": "Пароль к архиву",
+  "unpackWrongPassword": "Неверный пароль.",
+  "seedOff": "Отключить раздачу",
+  "seedOffHint": "Завершённые торренты перестают отдавать. Отдача во время загрузки остаётся.",
+  "afterTitle": "Когда все загрузки завершатся",
+  "afterSleep": "Сон",
+  "afterShutDown": "Выключить",
+  "afterWaiting": "Включено. Ожидание завершения загрузок.",
+  "afterPaused": "{count, plural, =1{Мешает 1 приостановленная загрузка.} other{Приостановленные загрузки, которые мешают: {count}.}}",
+  "afterFailed": "Не получилось: {error}",
+  "afterCountdownTitle": "Все загрузки завершены",
+  "afterSleepCountdown": "ПК перейдёт в сон через {seconds} с.",
+  "afterShutDownCountdown": "ПК выключится через {seconds} с."
 }

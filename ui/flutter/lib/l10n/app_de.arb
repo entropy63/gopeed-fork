@@ -489,5 +489,20 @@
   "actions": "Aktionen",
   "taskGroupDeleteImpact": "Betrifft {taskCount} Downloads und {fileCount} Dateien.",
   "runInBackground": "Hintergrund",
-  "downloadBackgroundHint": "Der Download läuft nach dem Schließen weiter."
+  "downloadBackgroundHint": "Der Download läuft nach dem Schließen weiter.",
+  "unpack": "Entpacken",
+  "unpackAndDelete": "Entpacken und löschen",
+  "unpackPasswordTitle": "Passwort für das Archiv",
+  "unpackWrongPassword": "Das Passwort ist falsch.",
+  "seedOff": "Seeding ausschalten",
+  "seedOffHint": "Fertige Torrents laden nicht mehr hoch. Der Upload während des Downloads bleibt an.",
+  "afterTitle": "Wenn alle Downloads fertig sind",
+  "afterSleep": "Ruhezustand",
+  "afterShutDown": "Herunterfahren",
+  "afterWaiting": "Aktiv. Warten auf das Ende der Downloads.",
+  "afterPaused": "{count, plural, =1{1 pausierter Download verhindert es.} other{{count} pausierte Downloads verhindern es.}}",
+  "afterFailed": "Das hat nicht geklappt: {error}",
+  "afterCountdownTitle": "Alle Downloads sind fertig",
+  "afterSleepCountdown": "Der PC geht in {seconds} s in den Ruhezustand.",
+  "afterShutDownCountdown": "Der PC fährt in {seconds} s herunter."
 }

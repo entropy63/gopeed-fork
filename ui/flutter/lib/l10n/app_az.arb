@@ -673,5 +673,20 @@
   "actions": "Əməliyyatlar",
   "taskGroupDeleteImpact": "{taskCount} endirməyə və {fileCount} fayla təsir edir.",
   "runInBackground": "Arxa planda",
-  "downloadBackgroundHint": "Bu pəncərə bağlandıqda endirmə davam edir."
+  "downloadBackgroundHint": "Bu pəncərə bağlandıqda endirmə davam edir.",
+  "unpack": "Arxivdən çıxar",
+  "unpackAndDelete": "Arxivdən çıxar və sil",
+  "unpackPasswordTitle": "Arxivin parolu",
+  "unpackWrongPassword": "Parol düzgün deyil.",
+  "seedOff": "Paylaşmanı söndür",
+  "seedOffHint": "Bitmiş torrentlər yükləməni paylaşmır. Endirmə zamanı paylaşma qalır.",
+  "afterTitle": "Bütün endirmələr bitəndə",
+  "afterSleep": "Yuxu rejimi",
+  "afterShutDown": "Söndür",
+  "afterWaiting": "Aktivdir. Endirmələrin bitməsi gözlənilir.",
+  "afterPaused": "{count, plural, =1{1 dayandırılmış endirmə buna mane olur.} other{{count} dayandırılmış endirmə buna mane olur.}}",
+  "afterFailed": "Alınmadı: {error}",
+  "afterCountdownTitle": "Bütün endirmələr bitdi",
+  "afterSleepCountdown": "Kompüter {seconds} s sonra yuxu rejiminə keçəcək.",
+  "afterShutDownCountdown": "Kompüter {seconds} s sonra sönəcək."
 }

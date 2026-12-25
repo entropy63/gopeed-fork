@@ -489,5 +489,20 @@
   "actions": "عملیات",
   "taskGroupDeleteImpact": "بر {taskCount} بارگیری و {fileCount} پرونده تأثیر می‌گذارد.",
   "runInBackground": "پس‌زمینه",
-  "downloadBackgroundHint": "با بستن این پنجره دانلود ادامه می‌یابد."
+  "downloadBackgroundHint": "با بستن این پنجره دانلود ادامه می‌یابد.",
+  "unpack": "استخراج",
+  "unpackAndDelete": "استخراج و حذف",
+  "unpackPasswordTitle": "گذرواژهٔ بایگانی",
+  "unpackWrongPassword": "گذرواژه درست نیست.",
+  "seedOff": "خاموش کردن سید",
+  "seedOffHint": "تورنت‌های تمام‌شده دیگر آپلود نمی‌کنند. آپلود هنگام دانلود روشن می‌ماند.",
+  "afterTitle": "وقتی همهٔ دانلودها تمام شد",
+  "afterSleep": "خواب",
+  "afterShutDown": "خاموش کردن",
+  "afterWaiting": "روشن است. در انتظار پایان دانلودها.",
+  "afterPaused": "{count, plural, =1{۱ دانلود متوقف‌شده مانع آن است.} other{{count} دانلود متوقف‌شده مانع آن است.}}",
+  "afterFailed": "انجام نشد: {error}",
+  "afterCountdownTitle": "همهٔ دانلودها تمام شد",
+  "afterSleepCountdown": "رایانه تا {seconds} ثانیهٔ دیگر به خواب می‌رود.",
+  "afterShutDownCountdown": "رایانه تا {seconds} ثانیهٔ دیگر خاموش می‌شود."
 }
