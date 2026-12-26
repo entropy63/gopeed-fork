@@ -262,6 +262,7 @@
   "retry": "Ponów",
   "close": "Zamknij",
   "back": "Wstecz",
+  "next": "Dalej",
   "open": "Otwórz",
   "openFile": "Otwórz plik",
   "openFolder": "Otwórz folder",

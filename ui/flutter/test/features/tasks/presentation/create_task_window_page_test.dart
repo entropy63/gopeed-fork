@@ -91,6 +91,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/watch');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -215,6 +216,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('create-task-url-input')), findsNothing);
+      await _back(tester);
       expect(_fieldText(tester, 'create-task-url-input'), 'https://example.com/first.zip');
       expect(container.read(pendingCreateTaskProvider), isNull);
       final pageState = tester.state(find.byType(CreateTaskWindowPage));
@@ -228,9 +231,12 @@ void main() {
         router.go('/create');
         await tester.pumpAndSettle();
         expect(tester.state(find.byType(CreateTaskWindowPage)), same(pageState));
+        expect(find.byKey(const ValueKey('create-task-url-input')), findsNothing);
+        await _back(tester);
         expect(_fieldText(tester, 'create-task-url-input'), url);
         expect(container.read(pendingCreateTaskProvider), isNull);
       }
+      await _next(tester);
       await tester.tap(find.byKey(const ValueKey('create-task-direct-download-toggle')));
       await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
@@ -352,7 +358,7 @@ void main() {
       final contentPadding = tester.widget<Padding>(find.byKey(const ValueKey('create-task-safe-content')));
       expect((contentPadding.padding as EdgeInsets).top, 32);
       expect(
-        tester.getBottomRight(find.byKey(const ValueKey('create-task-confirm-button'))).dy,
+        tester.getBottomRight(find.byKey(const ValueKey('create-task-next-button'))).dy,
         lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio - 24),
       );
     } finally {
@@ -650,6 +656,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/video.mp4');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1203,6 +1210,7 @@ void main() {
       find.byKey(const ValueKey('create-task-url-input')),
       'https://example.com/file1.zip\nhttps://example.com/file2.zip',
     );
+    await _next(tester);
     await tester.pumpAndSettle();
 
     // Advanced options should hide the checksum field
@@ -1403,6 +1411,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/setup.exe');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1494,9 +1503,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/work');
-    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/setup.exe');
+    await _next(tester);
+    // No time passes, so the link is not looked up before Confirm.
+    await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/work');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1552,11 +1563,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/chosen');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('create-task-remember-download-directory-checkbox')));
-    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/bundle');
+    await _next(tester);
+    // No time passes, so the link is not looked up before Confirm.
+    await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/chosen');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('create-task-remember-download-directory-checkbox')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1622,6 +1635,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/bundle');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1707,16 +1721,16 @@ void _ftpTests() {
       })
       ..bind(StorageMethods.saveCreateHistory, (_) => const RpcUnit());
     await _pumpCreateRoute(tester, registry, initialTask: asked64);
-    expect(find.byKey(tlsSelect), findsNothing);
 
     // ftps:// and ftpes:// fix the TLS mode, so only ftp:// offers the select.
     for (final url in ['ftps://files.example/pub/big.iso', 'ftpes://files.example/pub/big.iso']) {
       await tester.enterText(find.byKey(urlInput), url);
-      await tester.pump();
+      await _next(tester);
       expect(find.byKey(tlsSelect), findsNothing, reason: url);
+      await _back(tester);
     }
     await tester.enterText(find.byKey(urlInput), 'FTP://files.example/pub/big.iso');
-    await tester.pump();
+    await _next(tester);
     expect(find.byKey(tlsSelect), findsOneWidget);
     expect(find.descendant(of: find.byKey(tlsSelect), matching: find.text('None')), findsOneWidget);
 
@@ -1727,7 +1741,8 @@ void _ftpTests() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(tlsSelect), matching: find.text('Explicit TLS (FTPES)')), findsOneWidget);
 
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     // Changed in this fork: the link was already looked up in the window, so Confirm adds it.
     await tester.pumpAndSettle();
@@ -1795,7 +1810,7 @@ void _ftpTests() {
     await _pumpCreateRoute(tester, registry, initialTask: asked64);
 
     await tester.enterText(find.byKey(urlInput), 'https://example.com/a.zip\nftpes://files.example/b.iso');
-    await tester.pump();
+    await _next(tester);
     expect(find.byKey(tlsSelect), findsNothing);
     await tester.pump();
     await tester.tap(find.text('Confirm'));
@@ -1837,6 +1852,7 @@ void _ftpTests() {
       ..bind(StorageMethods.saveCreateHistory, (_) => const RpcUnit());
     await _pumpCreateRoute(tester, registry, initialTask: asked64);
     await tester.enterText(find.byKey(urlInput), 'https://example.com/a.zip\nftpes://files.example/folder');
+    await _next(tester);
     await tester.tap(find.text('Confirm'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1855,6 +1871,19 @@ void _ftpTests() {
     expect(ftp.opts!.selectFiles, [0, 1]);
     expect(tester.takeException(), isNull);
   });
+}
+
+/// Goes from the link to the second step.
+Future<void> _next(WidgetTester tester) async {
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
+  await tester.pump();
+}
+
+/// Goes from the second step back to the link.
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+  await tester.pump();
 }
 
 /// Unmounts the tree and lets the shadcn toast close timers fire, so a test
@@ -1914,6 +1943,7 @@ Future<AppPalette> _pumpCreateTaskForSubmit(
   );
   await tester.pumpAndSettle();
   await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/setup.exe');
+  await _next(tester);
   await tester.pumpAndSettle();
   return AppPalette.of(tester.element(find.byType(CreateTaskWindowPage)));
 }
@@ -1959,10 +1989,10 @@ Future<AppPalette> _pumpCreateTaskWithCategories(
     ),
   );
   await tester.pumpAndSettle();
-  if (url != null) {
-    await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), url);
-    await tester.pumpAndSettle();
-  }
+  // The default is not a web link, so nothing is looked up.
+  await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), url ?? 'ed2k://|file|a.zip|1|0|/');
+  await _next(tester);
+  await tester.pumpAndSettle();
   if (rename != null) {
     await tester.enterText(find.byKey(const ValueKey('create-task-rename-input')), rename);
     await tester.pumpAndSettle();

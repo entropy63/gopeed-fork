@@ -262,6 +262,7 @@
   "retry": "Repetir",
   "close": "Fechar",
   "back": "Voltar",
+  "next": "Avançar",
   "open": "Abrir",
   "openFile": "Abrir ficheiro",
   "openFolder": "Abrir pasta",

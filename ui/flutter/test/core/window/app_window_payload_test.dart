@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gopeed/app/router/app_window_content.dart';
 import 'package:gopeed/core/window/app_window_bootstrap.dart';
 import 'package:gopeed/core/window/app_window_payload.dart';
 import 'package:gopeed/l10n/l10n.dart';
+import 'package:gopeed/shared/theme/app_design_tokens.dart';
 
 void main() {
   test('download progress payload round-trips only a task ID', () {
@@ -29,6 +31,16 @@ void main() {
       'Gopeed - Create Task',
     );
     expect(AppWindowBootstrap.subWindowTitle(AppWindowType.createTask, appLocalizationsFor('zh')), 'Gopeed - 创建任务');
+  });
+
+  test('create-task window is big at once only when it is handed a link', () {
+    expect(AppWindowContent.createTaskSize(AppWindowPayload.createTask()), AppDesignTokens.createLinkWindowSize);
+    final handed = AppWindowPayload.createTask(
+      createTask: {
+        'req': {'url': 'https://example.com/file.zip'},
+      },
+    );
+    expect(AppWindowContent.createTaskSize(handed), AppDesignTokens.childWindowSize);
   });
 
   test('create-task payload only carries initial task data', () {

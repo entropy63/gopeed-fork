@@ -8,6 +8,12 @@ import '../../features/tasks/presentation/pages/download_progress_window_page.da
 
 /// Shared content builders for native child windows and in-app task creation.
 abstract final class AppWindowContent {
+  /// The size a native new-task window is created at, so it does not jump once it is shown.
+  static Size createTaskSize(AppWindowPayload payload) => CreateTaskWindowPage.initialSize(_createTask(payload));
+
+  static CreateTask? _createTask(AppWindowPayload payload) =>
+      payload.createTask == null ? null : CreateTask.fromJson(payload.createTask!);
+
   static Widget build(
     AppWindowPayload payload, {
     WindowController? windowController,
@@ -16,7 +22,7 @@ abstract final class AppWindowContent {
   }) => switch (payload.type) {
     AppWindowType.createTask => CreateTaskWindowPage(
       windowController: windowController,
-      initialTask: payload.createTask == null ? null : CreateTask.fromJson(payload.createTask!),
+      initialTask: _createTask(payload),
       onClose: onClose,
       modal: modal,
     ),

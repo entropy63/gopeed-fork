@@ -149,6 +149,11 @@ void main() {
     final router = GoRouter.of(AppRouter.rootNavigatorKey.currentContext!);
     router.go('/create');
     await tester.pumpAndSettle();
+    final next = find.byKey(const ValueKey('create-task-next-button'));
+    final confirm = find.byKey(const ValueKey('create-task-confirm-button'));
+    // Not a web link, so nothing is looked up.
+    await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'ed2k://|file|a.zip|1|0|/');
+    await tester.pump();
     for (final size in [const Size(375, 667), const Size(768, 700), const Size(1280, 900)]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
@@ -157,15 +162,24 @@ void main() {
       expect(bounds.top, greaterThanOrEqualTo(0));
       expect(bounds.right, lessThan(size.width));
       expect(bounds.bottom, lessThanOrEqualTo(size.height));
-      expect(find.byKey(const ValueKey('create-task-confirm-button')).hitTestable(), findsOneWidget);
+      expect(next.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(confirm.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+      await tester.pumpAndSettle();
     }
     tester.view.physicalSize = const Size(375, 667);
     tester.view.viewInsets = const FakeViewPadding(bottom: 260);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
-    final confirmBounds = tester.getRect(find.byKey(const ValueKey('create-task-confirm-button')));
-    expect(confirmBounds.bottom, lessThanOrEqualTo(667 - 260));
+    expect(tester.getRect(next).bottom, lessThanOrEqualTo(667 - 260));
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(667 - 260));
+    expect(tester.takeException(), isNull);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('create-task-cancel-button')));
@@ -197,15 +211,20 @@ void main() {
       );
       await tester.pumpAndSettle();
       final url = find.byKey(const ValueKey('create-task-url-input'));
-      expect(tester.widget<AppTextField>(url).controller!.text, 'https://example.com/file.zip');
+      expect(url, findsNothing);
       final confirm = find.byKey(const ValueKey('create-task-confirm-button'));
       await tester.tap(confirm);
       await tester.pumpAndSettle();
       expect(attempts, 1);
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
-      expect(tester.widget<AppTextField>(url).controller!.text, 'https://example.com/file.zip');
+      expect(url, findsNothing);
       expect(find.byKey(const ValueKey('app-window-modal')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppTextField>(url).controller!.text, 'https://example.com/file.zip');
+      await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
+      await tester.pumpAndSettle();
       await tester.tap(confirm);
       await tester.pump();
       await tester.tap(confirm);
@@ -296,6 +315,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       final url = find.byKey(const ValueKey('create-task-url-input'));
+      expect(url, findsNothing);
+      await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+      await tester.pumpAndSettle();
       expect(tester.widget<AppTextField>(url).controller!.text, 'https://example.com/second.zip');
       await tester.tap(find.byKey(const ValueKey('create-task-cancel-button')));
       await tester.pumpAndSettle();

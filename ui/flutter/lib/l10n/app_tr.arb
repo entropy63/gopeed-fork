@@ -262,6 +262,7 @@
   "retry": "Yeniden Dene",
   "close": "Kapat",
   "back": "Geri",
+  "next": "İleri",
   "open": "Aç",
   "openFile": "Dosyayı Aç",
   "openFolder": "Klasörü Aç",

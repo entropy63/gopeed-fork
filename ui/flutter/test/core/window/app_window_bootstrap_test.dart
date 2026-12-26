@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gopeed/api/model/downloader_config.dart';
 import 'package:gopeed/core/window/app_window_bootstrap.dart';
@@ -77,6 +78,20 @@ void main() {
     await AppWindowBootstrap.restoreMainWindowState(WindowStateConfig(isMaximized: true), hidden: false);
 
     expect(calls.map((call) => call.method), contains('maximize'));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('a new-task window is created at the size it is given', (tester) async {
+    const size = Size(580, 296);
+    await AppWindowBootstrap.setupSubWindow(AppWindowType.createTask, localeConfig: 'en', createTaskSize: size);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+
+    final sizes = [
+      for (final call in calls)
+        if (call.method == 'setBounds' && (call.arguments as Map)['width'] != null)
+          Size((call.arguments as Map)['width'] as double, (call.arguments as Map)['height'] as double),
+    ];
+    expect(sizes, [size]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   for (final platform in [TargetPlatform.linux, TargetPlatform.windows, TargetPlatform.macOS]) {

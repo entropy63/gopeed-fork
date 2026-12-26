@@ -262,6 +262,7 @@
   "retry": "Retrocedimiento",
   "close": "Cerrar",
   "back": "Volver",
+  "next": "Siguiente",
   "open": "Abrir",
   "openFile": "Abrir archivo",
   "openFolder": "Abrir carpeta",

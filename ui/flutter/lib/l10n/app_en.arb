@@ -338,6 +338,7 @@
   "retry": "Retry",
   "close": "Close",
   "back": "Back",
+  "next": "Next",
   "open": "Open",
   "openFile": "Open File",
   "openFolder": "Open Folder",

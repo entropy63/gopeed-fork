@@ -51,6 +51,7 @@ void main() {
     await tester.pumpAndSettle();
     final url = find.byKey(const ValueKey('create-task-url-input'));
     await tester.enterText(url, 'https://example.com/a\nhttps://example.com/b');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -299,8 +300,10 @@ void main() {
       });
     await _openPage(tester, registry);
     final container = ProviderScope.containerOf(tester.element(find.byType(CreateTaskWindowPage)));
-    await tester.tap(find.byKey(const ValueKey('create-task-direct-download-checkbox')));
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/old');
+    await _next(tester);
+    await tester.tap(find.byKey(const ValueKey('create-task-direct-download-checkbox')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.pump();
     expect(requests, hasLength(1));
@@ -341,7 +344,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('resolve-cancel-button')));
     await tester.pumpAndSettle();
+    await _back(tester);
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/group');
+    await _next(tester);
     await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-checksum-expected')), 'invalid');
@@ -439,8 +444,25 @@ Future<GoRouter> _openPage(WidgetTester tester, CapabilityRegistry registry) asy
   return router;
 }
 
+/// Goes from the link to the second step.
+Future<void> _next(WidgetTester tester) async {
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
+  await tester.pump();
+}
+
+/// Goes from the second step back to the link.
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+  await tester.pump();
+}
+
 Future<void> _openPreview(WidgetTester tester, {String? urls}) async {
-  if (urls != null) await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), urls);
+  if (urls != null) {
+    if (find.byKey(const ValueKey('create-task-back-button')).evaluate().isNotEmpty) await _back(tester);
+    await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), urls);
+    await _next(tester);
+  }
   final confirm = find.byKey(const ValueKey('create-task-confirm-button'));
   await tester.ensureVisible(confirm);
   await tester.tap(confirm);

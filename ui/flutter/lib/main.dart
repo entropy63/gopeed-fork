@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
 import 'app/child_window_app.dart';
+import 'app/router/app_window_content.dart';
 import 'core/capabilities/app_capabilities.dart';
 import 'core/entry/app_initializer.dart';
 import 'core/entry/app_startup_options.dart';
@@ -32,7 +33,11 @@ Future<void> main(List<String> args) async {
   if (launchContext.isSubWindow) {
     final windowController = launchContext.buildController()!;
     final session = await ChildWindowSession.connect(windowController);
-    await AppWindowBootstrap.setupSubWindow(launchContext.payload.type, localeConfig: session.appearance.value.locale);
+    await AppWindowBootstrap.setupSubWindow(
+      launchContext.payload.type,
+      localeConfig: session.appearance.value.locale,
+      createTaskSize: AppWindowContent.createTaskSize(launchContext.payload),
+    );
     runApp(
       ProviderScope(
         overrides: [appCapabilitiesProvider.overrideWithValue(session.capabilities)],

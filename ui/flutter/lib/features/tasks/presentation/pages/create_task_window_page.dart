@@ -6,7 +6,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart' as multi_window;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart'
-    show Clipboard, FilteringTextInputFormatter, TextInputAction, TextInputType, TextInputFormatter;
+    show Clipboard, FilteringTextInputFormatter, LogicalKeyboardKey, TextInputAction, TextInputType, TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as path;
@@ -52,12 +52,20 @@ class CreateTaskWindowPage extends ConsumerStatefulWidget {
   final ValueChanged<bool>? onClose;
   final bool modal;
 
+  /// The size the separate window is created at for [task], see [_CreateTaskWindowPageState._fitWindow].
+  static Size initialSize(CreateTask? task) {
+    final url = _linkOf(task);
+    if (url.isEmpty) return AppDesignTokens.createLinkWindowSize;
+    return _isTorrentUrl(url) ? AppDesignTokens.createFilesWindowSize : AppDesignTokens.childWindowSize;
+  }
+
   @override
   ConsumerState<CreateTaskWindowPage> createState() => _CreateTaskWindowPageState();
 }
 
 class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   final _urlController = TextEditingController();
+  final _urlFocusNode = FocusNode();
   final _renameController = TextEditingController();
   // No field for it in this fork: empty means the number set in Settings. A browser or add-on
   // that sends its own number is still honoured.
@@ -125,8 +133,9 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   String _fileDataUri = '';
   bool _programmaticUrlChange = false;
 
-  /// True when the window was handed the link (browser, file, clipboard) instead of it being typed.
-  bool _linkGiven = false;
+  /// Added in this fork: the window first asks for the link only, then shows everything else.
+  /// True from the start when it was handed its link.
+  late bool _showDetails;
 
   /// The file name the window filled into Rename. Left as it is, nothing is renamed.
   String _autoName = '';
@@ -138,7 +147,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   String _previewKey = '';
   Timer? _previewTimer;
   GopeedService? _previewService;
-  bool _windowGrown = false;
+  late Size _windowSize;
 
   /// Requests whose changes make an existing preview stale.
   List<TextEditingController> get _requestControllers => [
@@ -153,6 +162,9 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   @override
   void initState() {
     super.initState();
+    final handed = widget.initialTask ?? ref.read(pendingCreateTaskProvider);
+    _showDetails = _linkOf(handed).isNotEmpty;
+    _windowSize = CreateTaskWindowPage.initialSize(handed);
     _urlController.addListener(_handleUrlChanged);
     _directoryController.addListener(_handleDirectoryChanged);
     for (final controller in _requestControllers) {
@@ -177,6 +189,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       if (task == null || _urlController.text.trim().isEmpty) {
         unawaited(_loadClipboardUrl());
       }
+      if (!_showDetails) _urlFocusNode.requestFocus();
     });
     unawaited(_loadDefaults());
   }
@@ -190,6 +203,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     _releasePreview();
     _urlController.removeListener(_handleUrlChanged);
     _urlController.dispose();
+    _urlFocusNode.dispose();
     _directoryController.removeListener(_handleDirectoryChanged);
     _categoryHighlightTimer?.cancel();
     _categoryHighlightTimer = null;
@@ -256,13 +270,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       if (!_programmaticUrlChange && _fileDataUri.isNotEmpty) {
         _fileDataUri = '';
       }
-      if (!_programmaticUrlChange) {
-        _linkGiven = false;
-      }
       if (_inputUrls().length > 1) {
         _checksumHashController.clear();
         _checksumAlgorithm = 'md5';
       }
+      // Next is only enabled while there is a link.
+      if (mounted) setState(() {});
     }
     _recognizeMagnetUri(urlText.trim());
     _refreshFtpLinks();
@@ -307,7 +320,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         _ftpTls = _ftpTlsNone;
         _protocolTab = 0;
         _urlController.text = req!.url;
-        _linkGiven = true;
+        _showDetails = _linkOf(task).isNotEmpty;
         _initialRawUrl = req.rawUrl;
         _initialLabels = req.labels == null ? null : Map<String, String>.of(req.labels!);
         _applyInitialProxy(req.proxy);
@@ -405,7 +418,10 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   Widget build(BuildContext context) {
     // Catches changes that do not come from a text field, such as the proxy
     // mode or a task handed over by the browser extension.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPreview());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPreview();
+      _fitWindow();
+    });
     return LayoutBuilder(
       builder: (context, constraints) => _buildPanel(context, stacked: constraints.maxWidth < Breakpoints.mobile),
     );
@@ -429,474 +445,438 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
           children: [
             Container(
               height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 24),
+              padding: EdgeInsetsDirectional.only(start: _showDetails ? 16 : 24, end: 24),
               child: Row(
                 children: [
-                  Text(
-                    context.l10n.create,
-                    style: TextStyle(color: palette.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
+                  if (_showDetails) ...[
+                    AppTooltip(
+                      message: context.l10n.back,
+                      child: GhostButton(
+                        key: const ValueKey('create-task-back-button'),
+                        density: ButtonDensity.icon,
+                        onPressed: _creating ? null : _back,
+                        child: Icon(
+                          Icons.chevron_left_rounded,
+                          size: 20,
+                          color: _creating ? palette.textMuted : palette.textPrimary,
+                          semanticLabel: context.l10n.back,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      context.l10n.create,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: palette.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ],
               ),
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                key: const ValueKey('create-task-form-scroll'),
-                controller: _formScrollController,
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-                child: Column(
-                  children: [
-                    if (!_hideLink) ...[
+            if (_showDetails)
+              Expanded(
+                child: SingleChildScrollView(
+                  key: const ValueKey('create-task-form-scroll'),
+                  controller: _formScrollController,
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                  child: Column(
+                    children: [
                       AppFormRow(
                         direction: stacked ? Axis.vertical : Axis.horizontal,
-                        label: context.l10n.downloadLink,
-                        child: DropTarget(
-                          enable: !_creating,
-                          onDragEntered: (_) => _setDraggingTorrent(true),
-                          onDragExited: (_) => _setDraggingTorrent(false),
-                          onDragDone: (details) {
-                            _setDraggingTorrent(false);
-                            unawaited(_handleDroppedTorrent(details));
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 120),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
-                              border: _draggingTorrent ? Border.all(color: palette.brand, width: 2) : null,
-                              color: _draggingTorrent ? palette.filterActiveBg : null,
-                            ),
-                            child: Stack(
-                              children: [
-                                SizedBox(
-                                  height: 120,
-                                  child: AppTextField(
-                                    key: const ValueKey('create-task-url-input'),
-                                    controller: _urlController,
-                                    hintText: context.l10n.pasteDownloadLinks,
-                                    keyboardType: TextInputType.multiline,
-                                    textInputAction: TextInputAction.newline,
-                                    maxLines: null,
-                                    minLines: null,
-                                    expands: true,
-                                    textAlignVertical: TextAlignVertical.top,
-                                    filled: true,
-                                    border: Border.all(
-                                      color: _draggingTorrent ? palette.brand : palette.border,
-                                      width: _draggingTorrent ? 0 : 1,
-                                    ),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                                Positioned(
-                                  right: 8,
-                                  bottom: 8,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _MiniInputAction(icon: Icons.folder_open_outlined, onPressed: _pickTorrentFile),
-                                      const SizedBox(width: 6),
-                                      _MiniInputAction(icon: Icons.history, onPressed: _showCreateHistory),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        label: context.l10n.rename,
+                        child: _WindowTextField(
+                          key: const ValueKey('create-task-rename-input'),
+                          controller: _renameController,
+                          hintText: context.l10n.keepOriginalName,
                         ),
                       ),
-                      const SizedBox(height: 16),
-                    ],
-                    AppFormRow(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      label: context.l10n.rename,
-                      child: _WindowTextField(
-                        key: const ValueKey('create-task-rename-input'),
-                        controller: _renameController,
-                        hintText: context.l10n.keepOriginalName,
-                      ),
-                    ),
-                    if (!_showFileList && _previewInput)
-                      AppFormRow(
-                        direction: stacked ? Axis.vertical : Axis.horizontal,
-                        label: '',
-                        child: _buildNameStatus(context, palette),
-                      ),
-                    if (_hasPlainFtpLink) ...[
+                      if (!_showFileList && _previewInput)
+                        AppFormRow(
+                          direction: stacked ? Axis.vertical : Axis.horizontal,
+                          label: '',
+                          child: _buildNameStatus(context, palette),
+                        ),
+                      if (_hasPlainFtpLink) ...[
+                        const SizedBox(height: 16),
+                        AppFormRow(
+                          direction: stacked ? Axis.vertical : Axis.horizontal,
+                          label: context.l10n.ftpTls,
+                          child: _FtpTlsSelect(
+                            key: const ValueKey('create-task-ftp-tls'),
+                            value: _ftpTls,
+                            onChanged: (value) => setState(() => _ftpTls = value),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       AppFormRow(
                         direction: stacked ? Axis.vertical : Axis.horizontal,
-                        label: context.l10n.ftpTls,
-                        child: _FtpTlsSelect(
-                          key: const ValueKey('create-task-ftp-tls'),
-                          value: _ftpTls,
-                          onChanged: (value) => setState(() => _ftpTls = value),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    AppFormRow(
-                      direction: stacked ? Axis.vertical : Axis.horizontal,
-                      label: context.l10n.directory,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          AppPathPickerField.downloadDirectory(
-                            key: const ValueKey('create-task-directory-component'),
-                            fieldKey: const ValueKey('create-task-directory-input'),
-                            pickerKey: const ValueKey('create-task-directory-picker'),
-                            controller: _directoryController,
-                            hintText: context.l10n.chooseDownloadDirectory,
-                            onChanged: (_) {
-                              if (_asDefaultPath) {
-                                setState(() => _asDefaultPath = false);
-                              }
-                            },
-                            onDirectoryPicked: (pickedDirectory) {
-                              setState(() {
-                                _directoryManuallySet = true;
-                                _asDefaultPath = !_sameDirectory(pickedDirectory, _configuredDownloadDirectory);
-                              });
-                              _applyCategoryHighlightNow();
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          _DirectoryOptions(
-                            key: const ValueKey('create-task-directory-options-row'),
-                            asDefaultPath: _asDefaultPath,
-                            canSetAsDefaultPath: _directoryManuallySet,
-                            activeIndex:
-                                _activeCategoryIndex ??
-                                (_sameDirectory(_directoryController.text, _configuredDownloadDirectory)
-                                    ? _downloadsShortcut
-                                    : null),
-                            onAsDefaultPathChanged: (value) => setState(() => _asDefaultPath = value),
-                            shortcuts: [
-                              // Added in this fork: back to the default download folder.
-                              if (_configuredDownloadDirectory.isNotEmpty)
-                                _DirectoryShortcut(
-                                  index: _downloadsShortcut,
-                                  label: context.l10n.downloadSettings,
-                                  path: _configuredDownloadDirectory,
-                                ),
-                              for (final entry in _downloadCategories.indexed)
-                                _DirectoryShortcut(
-                                  index: entry.$1,
-                                  label: _categoryDisplayName(context, entry.$2),
-                                  path: _renderPathPlaceholders(entry.$2.path),
-                                ),
-                            ],
-                            onShortcutSelected: (shortcut) {
-                              // Tapping the active shortcut again clears the selection and
-                              // restores the saved default directory. Either tap is an
-                              // explicit directory choice, so the task skips auto classify.
-                              final turnOn = _activeCategoryIndex != shortcut.index;
-                              setState(() {
-                                _directoryManuallySet = true;
-                                _asDefaultPath = false;
-                              });
-                              _directoryController.text = turnOn ? shortcut.path : _configuredDownloadDirectory;
-                              _applyCategoryHighlightNow();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_showFileList) ...[
-                      const SizedBox(height: 16),
-                      AppFormRow(
-                        direction: stacked ? Axis.vertical : Axis.horizontal,
-                        label: context.l10n.resolvedFiles,
-                        child: _buildFileList(context, palette),
-                      ),
-                    ] else ...[
-                      const SizedBox(height: 8),
-                      AppFormRow(
-                        direction: stacked ? Axis.vertical : Axis.horizontal,
-                        label: context.l10n.directDownload,
-                        child: _DirectDownloadToggle(
-                          value: _directDownload,
-                          onChanged: (value) => setState(() => _directDownload = value),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: CreateTaskAdvancedToggle(
-                        key: const ValueKey('create-task-advanced-toggle'),
-                        expanded: _showAdvanced,
-                        onPressed: _toggleAdvanced,
-                      ),
-                    ),
-                    AnimatedCrossFade(
-                      key: const ValueKey('create-task-advanced-section'),
-                      duration: _advancedExpandDuration,
-                      firstCurve: Curves.easeOutCubic,
-                      secondCurve: Curves.easeInCubic,
-                      sizeCurve: Curves.easeOutCubic,
-                      crossFadeState: _showAdvanced ? CrossFadeState.showFirst : CrossFadeState.showSecond,
-                      firstChild: Padding(
-                        key: const ValueKey('create-task-advanced-content'),
-                        padding: const EdgeInsets.only(top: 18, bottom: 4),
+                        label: context.l10n.directory,
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            AppFormRow(
-                              direction: stacked ? Axis.vertical : Axis.horizontal,
-                              label: context.l10n.proxy,
-                              child: AppChoiceSegmentedControl<RequestProxyMode>(
-                                key: const ValueKey('create-task-proxy-mode'),
-                                showIcons: !stacked,
-                                value: _proxyMode,
-                                buttonKeyPrefix: 'create-task-proxy-mode',
-                                alignment: WrapAlignment.start,
-                                options: [
-                                  AppChoiceOption(
-                                    value: RequestProxyMode.follow,
-                                    key: 'follow',
-                                    label: context.l10n.followSettings,
-                                    icon: Icons.settings_suggest_outlined,
-                                  ),
-                                  AppChoiceOption(
-                                    value: RequestProxyMode.none,
-                                    key: 'none',
-                                    label: context.l10n.noProxy,
-                                    icon: Icons.block_outlined,
-                                  ),
-                                  AppChoiceOption(
-                                    value: RequestProxyMode.custom,
-                                    key: 'custom',
-                                    label: context.l10n.customProxy,
-                                    icon: Icons.tune_outlined,
-                                  ),
-                                ],
-                                onChanged: (value) => setState(() => _proxyMode = value),
-                              ),
+                            AppPathPickerField.downloadDirectory(
+                              key: const ValueKey('create-task-directory-component'),
+                              fieldKey: const ValueKey('create-task-directory-input'),
+                              pickerKey: const ValueKey('create-task-directory-picker'),
+                              controller: _directoryController,
+                              hintText: context.l10n.chooseDownloadDirectory,
+                              onChanged: (_) {
+                                if (_asDefaultPath) {
+                                  setState(() => _asDefaultPath = false);
+                                }
+                              },
+                              onDirectoryPicked: (pickedDirectory) {
+                                setState(() {
+                                  _directoryManuallySet = true;
+                                  _asDefaultPath = !_sameDirectory(pickedDirectory, _configuredDownloadDirectory);
+                                });
+                                _applyCategoryHighlightNow();
+                              },
                             ),
-                            if (_proxyMode == RequestProxyMode.custom) ...[
-                              const SizedBox(height: 12),
-                              AppFormRow(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                label: context.l10n.proxyProtocol,
-                                child: AppChoiceSegmentedControl<String>(
-                                  key: const ValueKey('create-task-proxy-scheme'),
-                                  showIcons: !stacked,
-                                  value: _proxyScheme,
-                                  buttonKeyPrefix: 'create-task-proxy-scheme',
-                                  alignment: WrapAlignment.start,
-                                  options: const [
-                                    AppChoiceOption(value: 'http', label: 'HTTP', icon: Icons.http_outlined),
-                                    AppChoiceOption(value: 'https', label: 'HTTPS', icon: Icons.https_outlined),
-                                    AppChoiceOption(value: 'socks5', label: 'SOCKS5', icon: Icons.security_outlined),
-                                  ],
-                                  onChanged: (value) => setState(() => _proxyScheme = value),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              AppFormPair(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                firstLabel: context.l10n.server,
-                                secondLabel: context.l10n.port,
-                                firstFlex: 618,
-                                secondFlex: 382,
-                                first: _WindowTextField(
-                                  key: const ValueKey('create-task-proxy-server'),
-                                  controller: _proxyServerController,
-                                  hintText: context.l10n.server,
-                                ),
-                                second: _WindowTextField(
-                                  key: const ValueKey('create-task-proxy-port'),
-                                  controller: _proxyPortController,
-                                  hintText: context.l10n.port,
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              AppFormPair(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                firstLabel: context.l10n.username,
-                                secondLabel: context.l10n.password,
-                                first: _WindowTextField(
-                                  key: const ValueKey('create-task-proxy-username'),
-                                  controller: _proxyUsernameController,
-                                  hintText: context.l10n.username,
-                                ),
-                                second: _WindowTextField(
-                                  key: const ValueKey('create-task-proxy-password'),
-                                  controller: _proxyPasswordController,
-                                  hintText: context.l10n.password,
-                                  obscureText: true,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 18),
-                            if (!stacked) Container(height: 1, color: palette.border),
-                            const SizedBox(height: 16),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: palette.surfaceSoft,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: palette.border),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _SegmentButton(
-                                      label: 'HTTP',
-                                      active: _protocolTab == 0,
-                                      onTap: () => setState(() => _protocolTab = 0),
-                                    ),
-                                    _SegmentButton(
-                                      label: 'BitTorrent',
-                                      active: _protocolTab == 1,
-                                      onTap: () => setState(() => _protocolTab = 1),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                            const SizedBox(height: 8),
+                            _DirectoryOptions(
+                              key: const ValueKey('create-task-directory-options-row'),
+                              asDefaultPath: _asDefaultPath,
+                              canSetAsDefaultPath: _directoryManuallySet,
+                              activeIndex:
+                                  _activeCategoryIndex ??
+                                  (_sameDirectory(_directoryController.text, _configuredDownloadDirectory)
+                                      ? _downloadsShortcut
+                                      : null),
+                              onAsDefaultPathChanged: (value) => setState(() => _asDefaultPath = value),
+                              shortcuts: [
+                                // Added in this fork: back to the default download folder.
+                                if (_configuredDownloadDirectory.isNotEmpty)
+                                  _DirectoryShortcut(
+                                    index: _downloadsShortcut,
+                                    label: context.l10n.downloadSettings,
+                                    path: _configuredDownloadDirectory,
+                                  ),
+                                for (final entry in _downloadCategories.indexed)
+                                  _DirectoryShortcut(
+                                    index: entry.$1,
+                                    label: _categoryDisplayName(context, entry.$2),
+                                    path: _renderPathPlaceholders(entry.$2.path),
+                                  ),
+                              ],
+                              onShortcutSelected: (shortcut) {
+                                // Tapping the active shortcut again clears the selection and
+                                // restores the saved default directory. Either tap is an
+                                // explicit directory choice, so the task skips auto classify.
+                                final turnOn = _activeCategoryIndex != shortcut.index;
+                                setState(() {
+                                  _directoryManuallySet = true;
+                                  _asDefaultPath = false;
+                                });
+                                _directoryController.text = turnOn ? shortcut.path : _configuredDownloadDirectory;
+                                _applyCategoryHighlightNow();
+                              },
                             ),
-                            const SizedBox(height: 16),
-                            if (_protocolTab == 0) ...[
-                              AppHttpHeadersEditor(
-                                controller: _httpHeadersController,
-                                stacked: stacked,
-                                label: context.l10n.httpHeader,
-                                keyPrefix: 'create-task-http-header',
-                              ),
-                              const SizedBox(height: 14),
-                              AppFormRow(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                label: context.l10n.skipVerifyCert,
-                                child: _OptionSwitch(
-                                  key: const ValueKey('create-task-skip-verify-cert'),
-                                  value: _skipVerifyCert,
-                                  onChanged: (value) => setState(() => _skipVerifyCert = value),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              AppFormRow(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                label: context.l10n.autoTorrentEnable,
-                                child: _OptionSwitch(
-                                  key: const ValueKey('create-task-auto-torrent'),
-                                  value: _autoTorrent ?? false,
-                                  onChanged: (value) => setState(() => _autoTorrent = value),
-                                ),
-                              ),
-                              if (_autoTorrent == true) ...[
-                                const SizedBox(height: 12),
-                                AppFormRow(
-                                  direction: stacked ? Axis.vertical : Axis.horizontal,
-                                  label: context.l10n.autoTorrentDeleteAfterDownload,
-                                  child: _OptionSwitch(
-                                    key: const ValueKey('create-task-delete-torrent'),
-                                    value: _deleteTorrentAfterDownload ?? false,
-                                    onChanged: (value) => setState(() => _deleteTorrentAfterDownload = value),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 14),
-                              AppFormRow(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                label: context.l10n.autoExtract,
-                                child: _OptionSwitch(
-                                  key: const ValueKey('create-task-auto-extract'),
-                                  value: _autoExtract ?? false,
-                                  onChanged: (value) => setState(() => _autoExtract = value),
-                                ),
-                              ),
-                              if (_autoExtract == true) ...[
-                                const SizedBox(height: 12),
-                                AppFormRow(
-                                  direction: stacked ? Axis.vertical : Axis.horizontal,
-                                  label: context.l10n.archivePassword,
-                                  child: _WindowTextField(
-                                    key: const ValueKey('create-task-archive-password'),
-                                    controller: _archivePasswordController,
-                                    hintText: context.l10n.archivePasswordHint,
-                                    obscureText: true,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                AppFormRow(
-                                  direction: stacked ? Axis.vertical : Axis.horizontal,
-                                  label: context.l10n.deleteAfterExtract,
-                                  child: _OptionSwitch(
-                                    key: const ValueKey('create-task-delete-after-extract'),
-                                    value: _deleteAfterExtract,
-                                    onChanged: (value) => setState(() => _deleteAfterExtract = value),
-                                  ),
-                                ),
-                              ],
-                              // Checksum verification is HTTP only.
-                              if (_inputUrls().length <= 1 && !_allLinksFtp) ...[
-                                const SizedBox(height: 14),
-                                AppFormPair(
-                                  direction: stacked ? Axis.vertical : Axis.horizontal,
-                                  firstLabel: context.l10n.checksumAlgorithm,
-                                  secondLabel: context.l10n.checksumHash,
-                                  firstFlex: 382,
-                                  secondFlex: 618,
-                                  first: AppChoiceSegmentedControl<String>(
-                                    key: const ValueKey('create-task-checksum-algorithm'),
-                                    showIcons: false,
-                                    value: _checksumAlgorithm,
-                                    buttonKeyPrefix: 'create-task-checksum-algorithm',
-                                    alignment: WrapAlignment.start,
-                                    options: const [
-                                      AppChoiceOption(value: 'md5', label: 'MD5', icon: Icons.tag),
-                                      AppChoiceOption(value: 'sha1', label: 'SHA-1', icon: Icons.tag),
-                                      AppChoiceOption(value: 'sha256', label: 'SHA-256', icon: Icons.tag),
-                                    ],
-                                    onChanged: (value) => setState(() => _checksumAlgorithm = value),
-                                  ),
-                                  second: _WindowTextField(
-                                    key: const ValueKey('create-task-checksum-expected'),
-                                    controller: _checksumHashController,
-                                    hintText: context.l10n.checksumExpectedHint,
-                                  ),
-                                ),
-                              ],
-                            ] else ...[
-                              AppFormRow(
-                                direction: stacked ? Axis.vertical : Axis.horizontal,
-                                label: context.l10n.trackers,
-                                child: SizedBox(
-                                  height: 96,
-                                  child: AppTextField(
-                                    controller: _trackersController,
-                                    hintText: context.l10n.oneTrackerPerLine,
-                                    keyboardType: TextInputType.multiline,
-                                    textInputAction: TextInputAction.newline,
-                                    maxLines: null,
-                                    minLines: null,
-                                    expands: true,
-                                    textAlignVertical: TextAlignVertical.top,
-                                    filled: true,
-                                    border: Border.all(color: palette.border),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
-                      secondChild: const SizedBox.shrink(),
-                    ),
-                  ],
+                      if (_showFileList) ...[
+                        const SizedBox(height: 16),
+                        AppFormRow(
+                          direction: stacked ? Axis.vertical : Axis.horizontal,
+                          label: context.l10n.resolvedFiles,
+                          child: _buildFileList(context, palette),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 8),
+                        AppFormRow(
+                          direction: stacked ? Axis.vertical : Axis.horizontal,
+                          label: context.l10n.directDownload,
+                          child: _DirectDownloadToggle(
+                            value: _directDownload,
+                            onChanged: (value) => setState(() => _directDownload = value),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: CreateTaskAdvancedToggle(
+                          key: const ValueKey('create-task-advanced-toggle'),
+                          expanded: _showAdvanced,
+                          onPressed: _toggleAdvanced,
+                        ),
+                      ),
+                      AnimatedCrossFade(
+                        key: const ValueKey('create-task-advanced-section'),
+                        duration: _advancedExpandDuration,
+                        firstCurve: Curves.easeOutCubic,
+                        secondCurve: Curves.easeInCubic,
+                        sizeCurve: Curves.easeOutCubic,
+                        crossFadeState: _showAdvanced ? CrossFadeState.showFirst : CrossFadeState.showSecond,
+                        firstChild: Padding(
+                          key: const ValueKey('create-task-advanced-content'),
+                          padding: const EdgeInsets.only(top: 18, bottom: 4),
+                          child: Column(
+                            children: [
+                              AppFormRow(
+                                direction: stacked ? Axis.vertical : Axis.horizontal,
+                                label: context.l10n.proxy,
+                                child: AppChoiceSegmentedControl<RequestProxyMode>(
+                                  key: const ValueKey('create-task-proxy-mode'),
+                                  showIcons: !stacked,
+                                  value: _proxyMode,
+                                  buttonKeyPrefix: 'create-task-proxy-mode',
+                                  alignment: WrapAlignment.start,
+                                  options: [
+                                    AppChoiceOption(
+                                      value: RequestProxyMode.follow,
+                                      key: 'follow',
+                                      label: context.l10n.followSettings,
+                                      icon: Icons.settings_suggest_outlined,
+                                    ),
+                                    AppChoiceOption(
+                                      value: RequestProxyMode.none,
+                                      key: 'none',
+                                      label: context.l10n.noProxy,
+                                      icon: Icons.block_outlined,
+                                    ),
+                                    AppChoiceOption(
+                                      value: RequestProxyMode.custom,
+                                      key: 'custom',
+                                      label: context.l10n.customProxy,
+                                      icon: Icons.tune_outlined,
+                                    ),
+                                  ],
+                                  onChanged: (value) => setState(() => _proxyMode = value),
+                                ),
+                              ),
+                              if (_proxyMode == RequestProxyMode.custom) ...[
+                                const SizedBox(height: 12),
+                                AppFormRow(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  label: context.l10n.proxyProtocol,
+                                  child: AppChoiceSegmentedControl<String>(
+                                    key: const ValueKey('create-task-proxy-scheme'),
+                                    showIcons: !stacked,
+                                    value: _proxyScheme,
+                                    buttonKeyPrefix: 'create-task-proxy-scheme',
+                                    alignment: WrapAlignment.start,
+                                    options: const [
+                                      AppChoiceOption(value: 'http', label: 'HTTP', icon: Icons.http_outlined),
+                                      AppChoiceOption(value: 'https', label: 'HTTPS', icon: Icons.https_outlined),
+                                      AppChoiceOption(value: 'socks5', label: 'SOCKS5', icon: Icons.security_outlined),
+                                    ],
+                                    onChanged: (value) => setState(() => _proxyScheme = value),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                AppFormPair(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  firstLabel: context.l10n.server,
+                                  secondLabel: context.l10n.port,
+                                  firstFlex: 618,
+                                  secondFlex: 382,
+                                  first: _WindowTextField(
+                                    key: const ValueKey('create-task-proxy-server'),
+                                    controller: _proxyServerController,
+                                    hintText: context.l10n.server,
+                                  ),
+                                  second: _WindowTextField(
+                                    key: const ValueKey('create-task-proxy-port'),
+                                    controller: _proxyPortController,
+                                    hintText: context.l10n.port,
+                                    keyboardType: TextInputType.number,
+                                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                AppFormPair(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  firstLabel: context.l10n.username,
+                                  secondLabel: context.l10n.password,
+                                  first: _WindowTextField(
+                                    key: const ValueKey('create-task-proxy-username'),
+                                    controller: _proxyUsernameController,
+                                    hintText: context.l10n.username,
+                                  ),
+                                  second: _WindowTextField(
+                                    key: const ValueKey('create-task-proxy-password'),
+                                    controller: _proxyPasswordController,
+                                    hintText: context.l10n.password,
+                                    obscureText: true,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 18),
+                              if (!stacked) Container(height: 1, color: palette.border),
+                              const SizedBox(height: 16),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: BoxDecoration(
+                                    color: palette.surfaceSoft,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: palette.border),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _SegmentButton(
+                                        label: 'HTTP',
+                                        active: _protocolTab == 0,
+                                        onTap: () => setState(() => _protocolTab = 0),
+                                      ),
+                                      _SegmentButton(
+                                        label: 'BitTorrent',
+                                        active: _protocolTab == 1,
+                                        onTap: () => setState(() => _protocolTab = 1),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              if (_protocolTab == 0) ...[
+                                AppHttpHeadersEditor(
+                                  controller: _httpHeadersController,
+                                  stacked: stacked,
+                                  label: context.l10n.httpHeader,
+                                  keyPrefix: 'create-task-http-header',
+                                ),
+                                const SizedBox(height: 14),
+                                AppFormRow(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  label: context.l10n.skipVerifyCert,
+                                  child: _OptionSwitch(
+                                    key: const ValueKey('create-task-skip-verify-cert'),
+                                    value: _skipVerifyCert,
+                                    onChanged: (value) => setState(() => _skipVerifyCert = value),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                AppFormRow(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  label: context.l10n.autoTorrentEnable,
+                                  child: _OptionSwitch(
+                                    key: const ValueKey('create-task-auto-torrent'),
+                                    value: _autoTorrent ?? false,
+                                    onChanged: (value) => setState(() => _autoTorrent = value),
+                                  ),
+                                ),
+                                if (_autoTorrent == true) ...[
+                                  const SizedBox(height: 12),
+                                  AppFormRow(
+                                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                                    label: context.l10n.autoTorrentDeleteAfterDownload,
+                                    child: _OptionSwitch(
+                                      key: const ValueKey('create-task-delete-torrent'),
+                                      value: _deleteTorrentAfterDownload ?? false,
+                                      onChanged: (value) => setState(() => _deleteTorrentAfterDownload = value),
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 14),
+                                AppFormRow(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  label: context.l10n.autoExtract,
+                                  child: _OptionSwitch(
+                                    key: const ValueKey('create-task-auto-extract'),
+                                    value: _autoExtract ?? false,
+                                    onChanged: (value) => setState(() => _autoExtract = value),
+                                  ),
+                                ),
+                                if (_autoExtract == true) ...[
+                                  const SizedBox(height: 12),
+                                  AppFormRow(
+                                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                                    label: context.l10n.archivePassword,
+                                    child: _WindowTextField(
+                                      key: const ValueKey('create-task-archive-password'),
+                                      controller: _archivePasswordController,
+                                      hintText: context.l10n.archivePasswordHint,
+                                      obscureText: true,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  AppFormRow(
+                                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                                    label: context.l10n.deleteAfterExtract,
+                                    child: _OptionSwitch(
+                                      key: const ValueKey('create-task-delete-after-extract'),
+                                      value: _deleteAfterExtract,
+                                      onChanged: (value) => setState(() => _deleteAfterExtract = value),
+                                    ),
+                                  ),
+                                ],
+                                // Checksum verification is HTTP only.
+                                if (_inputUrls().length <= 1 && !_allLinksFtp) ...[
+                                  const SizedBox(height: 14),
+                                  AppFormPair(
+                                    direction: stacked ? Axis.vertical : Axis.horizontal,
+                                    firstLabel: context.l10n.checksumAlgorithm,
+                                    secondLabel: context.l10n.checksumHash,
+                                    firstFlex: 382,
+                                    secondFlex: 618,
+                                    first: AppChoiceSegmentedControl<String>(
+                                      key: const ValueKey('create-task-checksum-algorithm'),
+                                      showIcons: false,
+                                      value: _checksumAlgorithm,
+                                      buttonKeyPrefix: 'create-task-checksum-algorithm',
+                                      alignment: WrapAlignment.start,
+                                      options: const [
+                                        AppChoiceOption(value: 'md5', label: 'MD5', icon: Icons.tag),
+                                        AppChoiceOption(value: 'sha1', label: 'SHA-1', icon: Icons.tag),
+                                        AppChoiceOption(value: 'sha256', label: 'SHA-256', icon: Icons.tag),
+                                      ],
+                                      onChanged: (value) => setState(() => _checksumAlgorithm = value),
+                                    ),
+                                    second: _WindowTextField(
+                                      key: const ValueKey('create-task-checksum-expected'),
+                                      controller: _checksumHashController,
+                                      hintText: context.l10n.checksumExpectedHint,
+                                    ),
+                                  ),
+                                ],
+                              ] else ...[
+                                AppFormRow(
+                                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                                  label: context.l10n.trackers,
+                                  child: SizedBox(
+                                    height: 96,
+                                    child: AppTextField(
+                                      controller: _trackersController,
+                                      hintText: context.l10n.oneTrackerPerLine,
+                                      keyboardType: TextInputType.multiline,
+                                      textInputAction: TextInputAction.newline,
+                                      maxLines: null,
+                                      minLines: null,
+                                      expands: true,
+                                      textAlignVertical: TextAlignVertical.top,
+                                      filled: true,
+                                      border: Border.all(color: palette.border),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        secondChild: const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              )
+            else
+              Expanded(child: _buildLinkStep(context, palette)),
             SafeArea(
               top: false,
               child: Container(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
                 decoration: BoxDecoration(
-                  border: stacked ? null : Border(top: BorderSide(color: palette.border)),
+                  border: stacked && _showDetails ? null : Border(top: BorderSide(color: palette.border)),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -904,11 +884,15 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                     CreateTaskActionButtons(
                       submitting: _creating,
                       onCancel: _closeWindow,
-                      onSubmit: !_torrentInput || _previewReady ? _confirm : null,
+                      onSubmit: !_showDetails
+                          ? (_inputUrls().isEmpty ? null : _next)
+                          : (!_torrentInput || _previewReady ? _confirm : null),
                       cancelLabel: context.l10n.cancel,
-                      submitLabel: context.l10n.confirm,
+                      submitLabel: _showDetails ? context.l10n.confirm : context.l10n.next,
                       cancelButtonKey: const ValueKey('create-task-cancel-button'),
-                      submitButtonKey: const ValueKey('create-task-confirm-button'),
+                      submitButtonKey: ValueKey(
+                        _showDetails ? 'create-task-confirm-button' : 'create-task-next-button',
+                      ),
                     ),
                   ],
                 ),
@@ -919,7 +903,94 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       ),
     );
 
-    return page;
+    return CallbackShortcuts(
+      bindings: _showDetails
+          ? const {}
+          : {
+              const SingleActivator(LogicalKeyboardKey.enter, control: true): _next,
+              const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true): _next,
+            },
+      child: page,
+    );
+  }
+
+  /// The first step: the link and nothing else.
+  Widget _buildLinkStep(BuildContext context, AppPalette palette) {
+    return SingleChildScrollView(
+      key: const ValueKey('create-task-link-step'),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+      child: SizedBox(
+        width: double.infinity,
+        child: DropTarget(
+          enable: !_creating,
+          onDragEntered: (_) => _setDraggingTorrent(true),
+          onDragExited: (_) => _setDraggingTorrent(false),
+          onDragDone: (details) {
+            _setDraggingTorrent(false);
+            unawaited(_handleDroppedTorrent(details));
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppDesignTokens.controlRadius),
+              border: _draggingTorrent ? Border.all(color: palette.brand, width: 2) : null,
+              color: _draggingTorrent ? palette.filterActiveBg : null,
+            ),
+            child: Stack(
+              children: [
+                SizedBox(
+                  height: 120,
+                  child: AppTextField(
+                    key: const ValueKey('create-task-url-input'),
+                    controller: _urlController,
+                    focusNode: _urlFocusNode,
+                    hintText: context.l10n.pasteDownloadLinks,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    maxLines: null,
+                    minLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    filled: true,
+                    border: Border.all(
+                      color: _draggingTorrent ? palette.brand : palette.border,
+                      width: _draggingTorrent ? 0 : 1,
+                    ),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _MiniInputAction(icon: Icons.folder_open_outlined, onPressed: _pickTorrentFile),
+                      const SizedBox(width: 6),
+                      _MiniInputAction(icon: Icons.history, onPressed: _showCreateHistory),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Does not wait for the look-up, which goes on in the second step.
+  void _next() {
+    if (_showDetails || _inputUrls().isEmpty) return;
+    setState(() => _showDetails = true);
+  }
+
+  void _back() {
+    if (_creating) return;
+    setState(() => _showDetails = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_showDetails) _urlFocusNode.requestFocus();
+    });
   }
 
   Future<void> _closeWindow() async {
@@ -1001,7 +1072,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       final protocol = _parseProtocol(value);
       if (protocol != null || _isBtHash(value)) {
         _setUrlText(_normalizeTaskUrl(value));
-        _linkGiven = true;
       }
     } catch (_) {
       // Clipboard access is best-effort and can be denied on some platforms.
@@ -1010,7 +1080,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
 
   Future<void> _pickTorrentFile() async {
     final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: const ['torrent']);
-    if (file == null) return;
+    if (file == null || !mounted) return;
 
     await _applyTorrentFile(name: file.name, filePath: file.path, readBytes: file.readAsBytes);
   }
@@ -1047,8 +1117,8 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
         _showToast(context.l10n.torrentDataEmpty);
         return;
       }
-      _linkGiven = true;
       _setUrlText(name, fileDataUri: 'data:application/x-bittorrent;base64,${base64Encode(fileBytes)}');
+      _next();
       return;
     }
 
@@ -1056,15 +1126,9 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       _showToast(context.l10n.torrentPathUnavailable);
       return;
     }
-    _linkGiven = true;
     _setUrlText(filePath);
+    _next();
   }
-
-  bool _isTorrentUrl(String url) => PendingDownload(
-    id: '',
-    request: Request(url: url),
-    options: api_options.Options(),
-  ).isBt;
 
   /// True when every link is a torrent or magnet.
   bool get _torrentInput {
@@ -1074,13 +1138,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
 
   bool get _previewReady =>
       _preview.isNotEmpty && _preview.every((source) => source.result != null) && _preview.any((s) => s.hasSelection);
-
-  /// A torrent or magnet shows its files instead of its link. The link stays visible while it
-  /// is being typed, and comes back if the files cannot be listed.
-  bool get _hideLink =>
-      _torrentInput &&
-      !_preview.any((source) => source.resolveError != null) &&
-      (_linkGiven || _preview.isNotEmpty && _preview.every((source) => source.result != null));
 
   String get _renameValue {
     final name = _renameController.text.trim();
@@ -1142,7 +1199,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     ];
     _previewService = ref.read(gopeedServiceProvider);
     setState(() => _preview = sources);
-    if (_torrentInput) _growWindow();
     await _resolvePreview(sources);
   }
 
@@ -1162,7 +1218,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   void _fillName(PendingDownload source) {
     final result = source.result;
     if (result == null) return;
-    if (source.files.length > 1) _growWindow();
     if (_renameController.text.isNotEmpty) return;
     final folder = result.res.name.trim();
     final name = folder.isNotEmpty ? folder : (source.files.length == 1 ? source.files.single.name.trim() : '');
@@ -1178,13 +1233,20 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     }
   }
 
-  /// The separate new-task window is too short for the file list.
-  void _growWindow() {
-    if (_windowGrown || widget.windowController == null) return;
-    _windowGrown = true;
+  /// The separate window is small for the link and big for the details, taller for a file list.
+  /// Within the details it only grows, so a new look-up does not make it jump.
+  void _fitWindow() {
+    if (!mounted || widget.windowController == null) return;
+    final size = !_showDetails
+        ? AppDesignTokens.createLinkWindowSize
+        : _showFileList || _windowSize == AppDesignTokens.createFilesWindowSize
+        ? AppDesignTokens.createFilesWindowSize
+        : AppDesignTokens.childWindowSize;
+    if (size == _windowSize) return;
+    _windowSize = size;
     unawaited(() async {
       try {
-        await windowManager.setSize(Size(AppDesignTokens.childWindowSize.width, 800));
+        await windowManager.setSize(size);
         await windowManager.center();
       } catch (_) {
         // The form still scrolls if the window cannot be resized.
@@ -1850,6 +1912,15 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
 }
 
 enum _TaskProtocol { http, bt, ed2k, ftp }
+
+/// The link a task was handed over with, or '' when the window has to ask for it.
+String _linkOf(CreateTask? task) => task?.req?.url.trim() ?? '';
+
+bool _isTorrentUrl(String url) => PendingDownload(
+  id: '',
+  request: Request(url: url),
+  options: api_options.Options(),
+).isBt;
 
 /// Chooses how a plain `ftp://` link is encrypted. The values are the
 /// `tls` option of an FTP task.

@@ -58,7 +58,11 @@ class AppWindowBootstrap {
     }
   }
 
-  static Future<void> setupSubWindow(AppWindowType type, {String localeConfig = ''}) async {
+  static Future<void> setupSubWindow(
+    AppWindowType type, {
+    String localeConfig = '',
+    Size createTaskSize = AppDesignTokens.childWindowSize,
+  }) async {
     if (!AppWindowChrome.isDesktopWindow) {
       return;
     }
@@ -94,7 +98,7 @@ class AppWindowBootstrap {
 
     final options = switch (type) {
       AppWindowType.createTask => WindowOptions(
-        size: AppDesignTokens.childWindowSize,
+        size: createTaskSize,
         center: true,
         skipTaskbar: false,
         backgroundColor: Colors.transparent,

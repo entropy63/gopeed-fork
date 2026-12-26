@@ -3261,16 +3261,24 @@ void main() {
 
   testWidgets('create task rename stays user-controlled and resets when the URL changes', (WidgetTester tester) async {
     await _setTestSize(tester, const Size(700, 500));
-    await tester.pumpWidget(const ProviderScope(child: _CreateTaskPageHarness()));
+    await tester.pumpWidget(const ProviderScope(child: _CreateTaskPageHarness(link: null)));
     await tester.pump();
 
+    final next = find.byKey(const ValueKey('create-task-next-button'));
     final urlInput = find.byKey(const ValueKey('create-task-url-input'));
     final renameInput = find.byKey(const ValueKey('create-task-rename-input'));
     await tester.enterText(urlInput, 'https://example.com/first.zip');
+    await tester.pump();
+    await tester.tap(next);
+    await tester.pump();
     await tester.enterText(renameInput, 'custom-name.zip');
     expect(find.text('custom-name.zip'), findsOneWidget);
 
+    await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+    await tester.pump();
     await tester.enterText(urlInput, 'https://example.com/second.zip');
+    await tester.pump();
+    await tester.tap(next);
     await tester.pump();
 
     final renameField = tester.widget<AppTextField>(
@@ -6012,14 +6020,19 @@ class _SettingsTestAppState extends State<_SettingsTestApp> {
 }
 
 class _CreateTaskPageHarness extends StatelessWidget {
-  const _CreateTaskPageHarness();
+  const _CreateTaskPageHarness({this.link = 'ed2k://|file|a.zip|1|0|/'});
+
+  /// Handed over, so the window starts at its second step. Null starts at the link.
+  final String? link;
 
   @override
   Widget build(BuildContext context) {
     return shad.ShadcnApp(
       theme: AppTheme.light(),
       materialTheme: AppTheme.materialLight(),
-      home: const AppComponentThemes(child: CreateTaskWindowPage()),
+      home: AppComponentThemes(
+        child: CreateTaskWindowPage(initialTask: link == null ? null : CreateTask(req: Request(url: link!))),
+      ),
     );
   }
 }

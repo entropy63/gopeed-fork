@@ -144,6 +144,7 @@ void main() {
     await tester.pumpAndSettle();
     final input = find.byKey(const ValueKey('create-task-url-input'));
     await tester.enterText(input, 'https://example.com/A');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
@@ -153,7 +154,9 @@ void main() {
     expect(find.byKey(const ValueKey('resolve-cancel-button')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('resolve-cancel-button')));
     await tester.pumpAndSettle();
+    await _back(tester);
     await tester.enterText(input, 'https://example.com/B');
+    await _next(tester);
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
@@ -161,6 +164,7 @@ void main() {
     expect(find.byKey(const ValueKey('resolve-cancel-button')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('resolve-cancel-button')));
     await tester.pumpAndSettle();
+    await _back(tester);
     await tester.tap(find.byIcon(shad.Icons.history));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -173,6 +177,19 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+}
+
+/// Goes from the link to the second step.
+Future<void> _next(WidgetTester tester) async {
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
+  await tester.pump();
+}
+
+/// Goes from the second step back to the link.
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
+  await tester.pump();
 }
 
 class _ConfigTransport implements GopeedTransport {
