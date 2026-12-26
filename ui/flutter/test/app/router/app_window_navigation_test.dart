@@ -186,10 +186,17 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 260);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
+    // The room above the keyboard is enough for the whole first step.
+    expect(tester.getSize(find.byType(CreateTaskWindowPage)).height, AppDesignTokens.createLinkModalSize.height);
     expect(tester.getRect(next).bottom, lessThanOrEqualTo(667 - 260));
+    expect(next.hitTestable(), findsOneWidget);
     await tester.tap(next);
     await tester.pumpAndSettle();
     expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(667 - 260));
+    expect(confirm.hitTestable(), findsOneWidget);
+    // The buttons sit at the bottom of the modal: no room is left for the keyboard twice.
+    final modal = tester.getRect(find.byKey(const ValueKey('app-window-modal')));
+    expect(modal.bottom - tester.getRect(confirm).bottom, lessThan(30));
     expect(tester.takeException(), isNull);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();

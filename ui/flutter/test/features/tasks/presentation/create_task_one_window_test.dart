@@ -31,6 +31,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shad;
 const _input = ValueKey('create-task-url-input');
 const _next = ValueKey('create-task-next-button');
 const _back = ValueKey('create-task-back-button');
+const _cancel = ValueKey('create-task-cancel-button');
 const _confirm = ValueKey('create-task-confirm-button');
 const _rename = ValueKey('create-task-rename-input');
 const _directory = ValueKey('create-task-directory-input');
@@ -568,8 +569,20 @@ void main() {
   ]) {
     // The small size also stands for a window that could not be made bigger.
     testWidgets('both steps fit in $name', (tester) async {
+      // shadcn's rows and columns cut off what does not fit without an error, so look at the places.
+      void expectInside(List<Key> keys) {
+        final frame = modal
+            ? tester.getRect(find.byKey(const ValueKey('app-window-modal')))
+            : Offset.zero & tester.view.physicalSize;
+        for (final key in keys) {
+          final rect = tester.getRect(find.byKey(key));
+          expect(frame.contains(rect.topLeft) && frame.contains(rect.bottomRight), isTrue, reason: '$key: $rect');
+        }
+      }
+
       await mount(tester, size: size, modal: modal);
       expectLinkStep();
+      expectInside([_cancel, _next]);
       expect(tester.takeException(), isNull);
       expect(find.byKey(_next).hitTestable(), findsOneWidget);
       await tester.tap(find.byIcon(shad.Icons.history));
@@ -582,6 +595,7 @@ void main() {
       await tester.pumpAndSettle();
       expectDetailsStep();
       expect(find.byKey(const ValueKey('app-window-modal')), modal ? findsOneWidget : findsNothing);
+      expectInside([_back, _cancel, _confirm]);
       expect(find.byType(ResolveFileTree), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(find.byKey(_back).hitTestable(), findsOneWidget);

@@ -43,15 +43,13 @@ class AppWindowPage<T> extends Page<T> {
                   borderColor: palette.border,
                   borderRadius: BorderRadius.circular(AppDesignTokens.windowRadius),
                   clipBehavior: Clip.antiAlias,
-                  child: MediaQuery.removeViewInsets(
-                    context: context,
-                    removeBottom: true,
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeTop: true,
-                      removeBottom: true,
-                      child: page.child,
-                    ),
+                  // Changed in this fork: MediaQuery.removePadding inside MediaQuery.removeViewInsets
+                  // brought the keyboard's height back, so the page left room for it a second time.
+                  child: MediaQuery(
+                    data: MediaQuery.of(context)
+                        .removeViewInsets(removeBottom: true)
+                        .removePadding(removeTop: true, removeBottom: true),
+                    child: page.child,
                   ),
                 ),
               ),

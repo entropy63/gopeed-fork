@@ -357,6 +357,7 @@ void main() {
 
       final contentPadding = tester.widget<Padding>(find.byKey(const ValueKey('create-task-safe-content')));
       expect((contentPadding.padding as EdgeInsets).top, 32);
+      expect(find.byKey(const ValueKey('create-task-next-button')).hitTestable(), findsOneWidget);
       expect(
         tester.getBottomRight(find.byKey(const ValueKey('create-task-next-button'))).dy,
         lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio - 24),
@@ -557,6 +558,9 @@ void main() {
     tester.view.physicalSize = const Size(1024, 720);
     await tester.pumpAndSettle();
 
+    // Opening Advanced scrolled the form down, which put the top rows under the title.
+    await tester.ensureVisible(directoryPicker);
+    await tester.pumpAndSettle();
     await tester.tap(directoryPicker);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('android-app-directory-option')));
