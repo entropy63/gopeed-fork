@@ -113,6 +113,11 @@ func TestAPIServerLifecycleUsesPersistedConfigWithoutRestartingCore(t *testing.T
 		t.Fatal(err)
 	}
 	defer Stop()
+	// Changed in this fork: one connection per request. A shared client can dial a spare
+	// one that never sends anything, and switching off waits longer for that (up to 5 s)
+	// than Gopeed allows (3 s), so it reports a timeout now and then. It still closes it.
+	// TestSwitchingRemoteAccessOffClosesOpenConnections covers connections left open.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	if port != 0 {
 		t.Fatalf("native runtime opened REST port %d by default", port)
 	}
@@ -141,7 +146,7 @@ func TestAPIServerLifecycleUsesPersistedConfigWithoutRestartingCore(t *testing.T
 		t.Fatal(err)
 	}
 	request.Header.Set("X-Api-Token", "secret")
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +166,7 @@ func TestAPIServerLifecycleUsesPersistedConfigWithoutRestartingCore(t *testing.T
 	mcpRequest.Header.Set("Accept", "application/json, text/event-stream")
 	mcpRequest.Header.Set("Content-Type", "application/json")
 	mcpRequest.Header.Set("Authorization", "Bearer secret")
-	mcpResponse, err := http.DefaultClient.Do(mcpRequest)
+	mcpResponse, err := client.Do(mcpRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +190,7 @@ func TestAPIServerLifecycleUsesPersistedConfigWithoutRestartingCore(t *testing.T
 		t.Fatalf("in-process API stopped with REST listener: %#v", result)
 	}
 
-	if _, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/info", port)); err == nil {
+	if _, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/info", port)); err == nil {
 		t.Fatal("REST listener still accepted connections after it was disabled")
 	}
 }

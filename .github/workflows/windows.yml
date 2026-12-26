@@ -7,6 +7,11 @@ on:
         description: "Run the tests of this commit instead, for comparison. Nothing is handed back."
         required: false
         type: string
+      repeat_remote_test:
+        description: "Only repeat the remote access test, here and on unchanged Gopeed 2.0.0."
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,14 +25,22 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.tests_of }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ inputs.repeat_remote_test }}
+        with:
+          persist-credentials: false
+          ref: 80049500b27232b39574ff95db58e17186cfaec4
+          path: unchanged
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.4"
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        if: ${{ !inputs.repeat_remote_test }}
         with:
           channel: stable
           flutter-version: "3.41.6"
       - name: Build
+        if: ${{ !inputs.repeat_remote_test }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -52,18 +65,46 @@ jobs:
           Compress-Archive -Path "$release\*" -DestinationPath out\gopeed-custom-windows-x64.zip
           (Get-FileHash out\gopeed-custom-windows-x64.zip -Algorithm SHA256).Hash | Tee-Object out\SHA256.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !inputs.tests_of }}
+        if: ${{ !inputs.tests_of && !inputs.repeat_remote_test }}
         with:
           name: gopeed-custom-windows-x64
           path: ui/flutter/out/
           if-no-files-found: error
           retention-days: 14
       - name: Engine tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test }}
         shell: pwsh
         run: go test -tags nosqlite ./pkg/download/ ./pkg/api/ ./pkg/rest/
       - name: App tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test }}
         shell: pwsh
         working-directory: ui/flutter
         run: flutter test
+      - name: Remote access test, repeated
+        if: ${{ inputs.repeat_remote_test }}
+        shell: pwsh
+        run: |
+          function Repeat($title, $dir, $test, $times) {
+            Push-Location $dir
+            $out = go test -tags nosqlite ./pkg/rest/ -run $test -count=$times -cpu "1,4" -v 2>&1 | Out-String -Stream
+            $code = $LASTEXITCODE
+            Pop-Location
+            $passed = @($out -match "^--- PASS").Count
+            $failed = @($out -match "^--- FAIL").Count
+            Write-Host "RESULT $title : $passed passed, $failed failed (exit $code)"
+            $out -match "_test\.go:\d+:" | ForEach-Object { $_.Trim() } | Group-Object | ForEach-Object { Write-Host "  $($_.Count) x $($_.Name)" }
+            if ($code -ne 0 -and $failed -eq 0) { $out | Select-Object -Last 30 | Write-Host }
+            return $code
+          }
+          $life = "APIServerLifecycle"
+          $off = "SwitchingRemoteAccessOff"
+          $null = Repeat "old test, unchanged Gopeed" unchanged $life 200
+          $fixed = Repeat "fixed test, this fork" . $life 200
+          Copy-Item unchanged\pkg\rest\invoke_test.go pkg\rest\invoke_test.go
+          $null = Repeat "old test, this fork" . $life 200
+          git checkout -q -- pkg/rest/invoke_test.go
+          Copy-Item pkg\rest\api_server_off_test.go unchanged\pkg\rest\
+          $here = Repeat "open connections cut, this fork" . $off 3
+          $there = Repeat "open connections cut, unchanged Gopeed" unchanged $off 3
+          if ($fixed -ne 0 -or $here -ne 0 -or $there -ne 0) { exit 1 }
+          exit 0
