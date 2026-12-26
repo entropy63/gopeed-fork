@@ -91,7 +91,7 @@ jobs:
         run: |
           function Repeat($title, $dir, $test, $times) {
             Push-Location $dir
-            $out = go test -tags nosqlite ./pkg/rest/ -run $test -count=$times -cpu "1,4" -v 2>&1 | Out-String -Stream
+            $out = go test -tags nosqlite ./pkg/rest/ -run "$test" "-count=$times" -cpu "1,4" -v 2>&1 | Out-String -Stream
             $code = $LASTEXITCODE
             Pop-Location
             $passed = @($out -match "^--- PASS").Count
