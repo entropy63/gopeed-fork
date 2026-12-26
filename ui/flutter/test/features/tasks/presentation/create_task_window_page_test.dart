@@ -1505,7 +1505,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/setup.exe');
     await _next(tester);
-    // No time passes, so the link is not looked up before Confirm.
+    // No more time passes, so the link is not looked up before Confirm.
     await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/work');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-confirm-button')));
@@ -1565,7 +1565,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'https://example.com/bundle');
     await _next(tester);
-    // No time passes, so the link is not looked up before Confirm.
+    // No more time passes, so the link is not looked up before Confirm.
     await tester.enterText(find.byKey(const ValueKey('create-task-directory-input')), '/chosen');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('create-task-remember-download-directory-checkbox')));
@@ -1873,11 +1873,13 @@ void _ftpTests() {
   });
 }
 
-/// Goes from the link to the second step.
+/// Goes from the link to the second step, and waits until Confirm works there. A link typed
+/// just before is not looked up yet.
 Future<void> _next(WidgetTester tester) async {
   await tester.pump();
   await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
   await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 /// Goes from the second step back to the link.

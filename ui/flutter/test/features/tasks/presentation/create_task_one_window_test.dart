@@ -1,8 +1,6 @@
 // Added in this fork of Gopeed: one window for every download, first the link, then the rest.
 import 'dart:async';
 
-// ignore: depend_on_referenced_packages
-import 'package:cross_file/cross_file.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +14,7 @@ import 'package:gopeed/api/model/downloader_config.dart';
 import 'package:gopeed/api/model/request.dart';
 import 'package:gopeed/api/model/resolve_result.dart';
 import 'package:gopeed/api/model/resource.dart';
+import 'package:gopeed/app/router/app_window_page.dart';
 import 'package:gopeed/core/capabilities/app_capabilities.dart';
 import 'package:gopeed/core/capabilities/capability_rpc.dart';
 import 'package:gopeed/core/capabilities/gopeed_capability.dart';
@@ -95,14 +94,23 @@ void main() {
         if (creating != null) return creating!.future;
         return CreateTaskBatchResult(taskIds: ['task']);
       });
+    final page = CreateTaskWindowPage(initialTask: task, windowController: controller, modal: modal);
     final router = GoRouter(
       initialLocation: '/create',
       routes: [
-        GoRoute(path: '/', builder: (_, _) => const SizedBox()),
         GoRoute(
-          path: '/create',
-          builder: (_, _) => CreateTaskWindowPage(initialTask: task, windowController: controller, modal: modal),
+          path: '/',
+          builder: (_, _) => const SizedBox(),
+          routes: [
+            // As in the app: the modal is a page above the task list.
+            if (modal)
+              GoRoute(
+                path: 'create',
+                pageBuilder: (_, state) => AppWindowPage<void>(key: state.pageKey, child: page),
+              ),
+          ],
         ),
+        if (!modal) GoRoute(path: '/create', builder: (_, _) => page),
       ],
     );
     addTearDown(router.dispose);
@@ -138,10 +146,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  String textOf(WidgetTester tester, Key key) => tester
-      .widget<EditableText>(find.descendant(of: find.byKey(key), matching: find.byType(EditableText)))
-      .controller
-      .text;
+  EditableText fieldOf(WidgetTester tester, Key key) =>
+      tester.widget<EditableText>(find.descendant(of: find.byKey(key), matching: find.byType(EditableText)));
+
+  String textOf(WidgetTester tester, Key key) => fieldOf(tester, key).controller.text;
 
   void expectLinkStep() {
     expect(find.byKey(_input), findsOneWidget);
@@ -180,8 +188,7 @@ void main() {
   testWidgets('the window first asks for the link only, and Next needs one', (tester) async {
     await mount(tester);
     expectLinkStep();
-    final field = find.descendant(of: find.byKey(_input), matching: find.byType(EditableText));
-    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    expect(fieldOf(tester, _input).focusNode.hasFocus, isTrue);
     for (final text in ['', '  \n ']) {
       await tester.enterText(find.byKey(_input), text);
       await tester.pump();
@@ -202,8 +209,8 @@ void main() {
   });
 
   testWidgets('Ctrl+Enter goes on, Enter alone does not', (tester) async {
-    web = setup();
-    await mount(tester);
+    // Direct download, so a press on Confirm would create at once.
+    await mount(tester, directByDefault: true);
     Future<void> ctrlEnter() async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -221,7 +228,40 @@ void main() {
     await ctrlEnter();
     expectDetailsStep();
     await ctrlEnter();
+    await tester.pump(const Duration(milliseconds: 300));
+    await ctrlEnter();
     expect(submitted, isEmpty);
+    expectDetailsStep();
+  });
+
+  testWidgets('a double click on Next does not press Confirm', (tester) async {
+    await mount(tester, directByDefault: true);
+    await tester.enterText(find.byKey(_input), 'https://example.com/a');
+    await tester.pump();
+    await tapKey(tester, _next);
+    await tapKey(tester, _confirm);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tapKey(tester, _confirm);
+    expect(submitted, isEmpty);
+    expectDetailsStep();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tapKey(tester, _confirm);
+    await tester.pumpAndSettle();
+    expect(submitted, hasLength(1));
+  });
+
+  testWidgets('several links go through the first step together', (tester) async {
+    const links = ['https://example.com/a', 'https://example.com/b'];
+    await mount(tester, directByDefault: true);
+    await type(tester, links.join('\n'));
+    expectDetailsStep();
+    await tapKey(tester, _back);
+    expect(textOf(tester, _input), links.join('\n'));
+    await tapKey(tester, _next);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tapKey(tester, _confirm);
+    await tester.pumpAndSettle();
+    expect(submitted.single.reqs!.map((item) => item.req!.url), links);
   });
 
   for (final link in ['https://example.com/a', 'magnet:?xt=urn:btih:one', 'C:/files/linux.torrent']) {
@@ -233,8 +273,10 @@ void main() {
       );
       expectDetailsStep();
       await tapKey(tester, _back);
+      await tester.pump();
       expectLinkStep();
       expect(textOf(tester, _input), link);
+      expect(fieldOf(tester, _input).focusNode.hasFocus, isTrue);
     });
   }
 
@@ -243,7 +285,7 @@ void main() {
     Future<void> drop(String path) async {
       final target = tester.widget<DropTarget>(find.byType(DropTarget));
       target.onDragDone!(
-        DropDoneDetails(files: [XFile(path)], localPosition: Offset.zero, globalPosition: Offset.zero),
+        DropDoneDetails(files: [shad.XFile(path)], localPosition: Offset.zero, globalPosition: Offset.zero),
       );
       await tester.pump();
     }
@@ -261,18 +303,41 @@ void main() {
   });
 
   testWidgets('a link on the clipboard only fills in the first step', (tester) async {
+    const link = 'https://example.com/copied';
     web = setup();
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       SystemChannels.platform,
-      (call) async => call.method == 'Clipboard.getData' ? {'text': 'https://example.com/copied'} : null,
+      (call) async => call.method == 'Clipboard.getData' ? {'text': link} : null,
     );
     addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
     await mount(tester);
     expectLinkStep();
-    expect(textOf(tester, _input), 'https://example.com/copied');
+    expect(textOf(tester, _input), link);
+    // All of it is selected, so pasting another link replaces it.
+    expect(fieldOf(tester, _input).controller.selection, const TextSelection(baseOffset: 0, extentOffset: link.length));
     await tapKey(tester, _next);
     expectDetailsStep();
+  });
+
+  testWidgets('a clipboard answer that comes after Next changes nothing', (tester) async {
+    final answer = Completer<Map<String, Object?>?>();
+    web = setup();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) => call.method == 'Clipboard.getData' ? answer.future : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await mount(tester);
+    await type(tester, 'https://example.com/a');
+    answer.complete({'text': 'https://example.com/copied'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expectDetailsStep();
+    expect(resolved, ['https://example.com/a']);
+    await tapKey(tester, _back);
+    expect(textOf(tester, _input), 'https://example.com/a');
   });
 
   testWidgets('a link from the history stays in the first step', (tester) async {
@@ -280,6 +345,23 @@ void main() {
     await mount(tester);
     await tester.tap(find.byIcon(shad.Icons.history));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('create-history-item-https://example.com/old.zip')));
+    await tester.pumpAndSettle();
+    expectLinkStep();
+    expect(textOf(tester, _input), 'https://example.com/old.zip');
+  });
+
+  testWidgets('a link from the history shows itself, also when a request came in meanwhile', (tester) async {
+    web = setup();
+    await mount(tester);
+    await tester.tap(find.byIcon(shad.Icons.history));
+    await tester.pumpAndSettle();
+    ProviderScope.containerOf(tester.element(find.byType(CreateTaskWindowPage)))
+        .read(pendingCreateTaskProvider.notifier)
+        .set(CreateTask(req: Request(url: 'https://example.com/handed')));
+    await tester.pump();
+    await tester.pump();
+    expectDetailsStep();
     await tester.tap(find.byKey(const ValueKey('create-history-item-https://example.com/old.zip')));
     await tester.pumpAndSettle();
     expectLinkStep();
@@ -319,6 +401,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(textOf(tester, _rename), 'setup.exe');
     expect(resolved, hasLength(1));
+  });
+
+  testWidgets('going back does not disturb a running look-up', (tester) async {
+    slow = Completer<ResolveResult>();
+    await mount(tester);
+    await type(tester, 'https://example.com/a');
+    expect(resolved, hasLength(1));
+    await tapKey(tester, _back);
+    expectLinkStep();
+    slow!.complete(setup());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expectLinkStep();
+    await tapKey(tester, _next);
+    expect(textOf(tester, _rename), 'setup.exe');
+    expect(resolved, hasLength(1));
+    expect(released, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('back and Next keep everything until the link changes', (tester) async {
@@ -384,26 +484,67 @@ void main() {
 
   testWidgets('the separate window is small for the link and big for the rest', (tester) async {
     final sizes = <Size>[];
+    var bounds = const Rect.fromLTWH(10, 10, 580, 296);
+    var maximized = false;
     const channel = MethodChannel('window_manager');
+    const screenChannel = MethodChannel('dev.leanflutter.plugins/screen_retriever');
+    const display = {
+      'id': 'primary',
+      'size': {'width': 1920.0, 'height': 1080.0},
+      'visiblePosition': {'dx': 0.0, 'dy': 0.0},
+    };
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'setBounds') {
-        final args = call.arguments as Map;
-        if (args['width'] != null) sizes.add(Size(args['width'] as double, args['height'] as double));
+      switch (call.method) {
+        case 'isMaximized':
+          return maximized;
+        case 'getBounds':
+          return {'x': bounds.left, 'y': bounds.top, 'width': bounds.width, 'height': bounds.height};
+        case 'setBounds':
+          final args = call.arguments as Map;
+          if (args['width'] != null) {
+            bounds = bounds.topLeft & Size(args['width'] as double, args['height'] as double);
+            sizes.add(bounds.size);
+          }
+          if (args['x'] != null) bounds = Offset(args['x'] as double, args['y'] as double) & bounds.size;
       }
       return null;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(
+      screenChannel,
+      (call) async => switch (call.method) {
+        'getPrimaryDisplay' => display,
+        'getAllDisplays' => {
+          'displays': [display],
+        },
+        'getCursorScreenPoint' => {'dx': 0.0, 'dy': 0.0},
+        _ => null,
+      },
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(screenChannel, null);
+    });
+    const centre = Offset(960, 540);
     web = setup();
     await mount(tester, controller: WindowController.fromWindowId('child'));
     expect(sizes, isEmpty);
     await type(tester, 'https://example.com/a');
     expect(sizes, [AppDesignTokens.childWindowSize]);
+    expect(bounds.center, centre);
     await tapKey(tester, _back);
     await tester.pump();
     expect(sizes.last, AppDesignTokens.createLinkWindowSize);
+    expect(bounds.center, centre);
     await type(tester, 'magnet:?xt=urn:btih:one');
     expect(sizes.last, AppDesignTokens.createFilesWindowSize);
+    expect(sizes, hasLength(3));
+    expect(bounds.center, centre);
+    // A maximized window stays as it is.
+    maximized = true;
+    await tapKey(tester, _back);
+    await tester.pump();
+    expectLinkStep();
     expect(sizes, hasLength(3));
     expect(tester.takeException(), isNull);
   });
@@ -414,13 +555,15 @@ void main() {
     expect(CreateTaskWindowPage.initialSize(CreateTask()), AppDesignTokens.createLinkWindowSize);
     expect(CreateTaskWindowPage.initialSize(task('https://example.com/a')), AppDesignTokens.childWindowSize);
     expect(CreateTaskWindowPage.initialSize(task('magnet:?xt=urn:btih:one')), AppDesignTokens.createFilesWindowSize);
+    expect(CreateTaskWindowPage.initialSize(task('0123456789abcdefABCD' * 2)), AppDesignTokens.createFilesWindowSize);
   });
 
   for (final (name, size, modal) in [
     ('the small window', AppDesignTokens.createLinkWindowSize, false),
     ('the big window', AppDesignTokens.childWindowSize, false),
     ('the file list window', AppDesignTokens.createFilesWindowSize, false),
-    ('the modal', AppDesignTokens.childWindowSize, true),
+    ('the modal', const Size(1280, 900), true),
+    ('the modal in a small window', AppDesignTokens.childWindowSize, true),
     ('a phone', const Size(375, 667), true),
   ]) {
     // The small size also stands for a window that could not be made bigger.
@@ -438,6 +581,8 @@ void main() {
       await type(tester, 'magnet:?xt=urn:btih:one');
       await tester.pumpAndSettle();
       expectDetailsStep();
+      expect(find.byKey(const ValueKey('app-window-modal')), modal ? findsOneWidget : findsNothing);
+      expect(find.byType(ResolveFileTree), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(find.byKey(_back).hitTestable(), findsOneWidget);
       expect(find.byKey(_confirm).hitTestable(), findsOneWidget);
@@ -577,6 +722,7 @@ void main() {
     expectLinkStep();
     expect(textOf(tester, _input), 'magnet:?xt=urn:btih:one');
     await tapKey(tester, _next);
+    await tester.pump(const Duration(milliseconds: 500));
     expect(resolved, hasLength(1));
     failure = null;
     await tester.tap(find.byKey(_retry));

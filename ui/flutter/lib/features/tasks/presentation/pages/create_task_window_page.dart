@@ -56,7 +56,9 @@ class CreateTaskWindowPage extends ConsumerStatefulWidget {
   static Size initialSize(CreateTask? task) {
     final url = _linkOf(task);
     if (url.isEmpty) return AppDesignTokens.createLinkWindowSize;
-    return _isTorrentUrl(url) ? AppDesignTokens.createFilesWindowSize : AppDesignTokens.childWindowSize;
+    return _isTorrentUrl(url) || _isBtHash(url)
+        ? AppDesignTokens.createFilesWindowSize
+        : AppDesignTokens.childWindowSize;
   }
 
   @override
@@ -137,6 +139,9 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   /// True from the start when it was handed its link.
   late bool _showDetails;
 
+  /// Runs shortly after Next, so its double click does not press Confirm as well.
+  Timer? _confirmGuard;
+
   /// The file name the window filled into Rename. Left as it is, nothing is renamed.
   String _autoName = '';
   String _lastUrlText = '';
@@ -200,6 +205,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       controller.removeListener(_schedulePreviewSync);
     }
     _previewTimer?.cancel();
+    _confirmGuard?.cancel();
     _releasePreview();
     _urlController.removeListener(_handleUrlChanged);
     _urlController.dispose();
@@ -306,6 +312,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     _createSession++;
     _completedSubmissionCounts.clear();
     setState(() {
+      _draggingTorrent = false;
       _initialSize = 0;
       _checksumAlgorithm = 'md5';
       _checksumHashController.clear();
@@ -423,7 +430,15 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       _fitWindow();
     });
     return LayoutBuilder(
-      builder: (context, constraints) => _buildPanel(context, stacked: constraints.maxWidth < Breakpoints.mobile),
+      builder: (context, constraints) {
+        final panel = _buildPanel(context, stacked: constraints.maxWidth < Breakpoints.mobile);
+        if (!widget.modal) return panel;
+        // The modal is as big as its content, up to the room there is.
+        return SizedBox.fromSize(
+          size: _showDetails ? AppDesignTokens.childWindowSize : AppDesignTokens.createLinkModalSize,
+          child: panel,
+        );
+      },
     );
   }
 
@@ -879,7 +894,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                   border: stacked && _showDetails ? null : Border(top: BorderSide(color: palette.border)),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     CreateTaskActionButtons(
                       submitting: _creating,
@@ -982,7 +997,12 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   /// Does not wait for the look-up, which goes on in the second step.
   void _next() {
     if (_showDetails || _inputUrls().isEmpty) return;
-    setState(() => _showDetails = true);
+    _confirmGuard?.cancel();
+    _confirmGuard = Timer(const Duration(milliseconds: 300), () {});
+    setState(() {
+      _showDetails = true;
+      _draggingTorrent = false;
+    });
   }
 
   void _back() {
@@ -1072,6 +1092,8 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
       final protocol = _parseProtocol(value);
       if (protocol != null || _isBtHash(value)) {
         _setUrlText(_normalizeTaskUrl(value));
+        // Selected, so pasting or typing another link replaces it.
+        _urlController.selection = TextSelection(baseOffset: 0, extentOffset: _urlController.text.length);
       }
     } catch (_) {
       // Clipboard access is best-effort and can be denied on some platforms.
@@ -1246,6 +1268,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     _windowSize = size;
     unawaited(() async {
       try {
+        if (await windowManager.isMaximized()) return;
         await windowManager.setSize(size);
         await windowManager.center();
       } catch (_) {
@@ -1364,7 +1387,7 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
   }
 
   Future<void> _confirm({bool skipList = false}) async {
-    if (_creating) {
+    if (_creating || (_confirmGuard?.isActive ?? false)) {
       return;
     }
     final urls = _inputUrls();
@@ -1603,10 +1626,6 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
     _setUrlText(uri);
   }
 
-  bool _isBtHash(String text) {
-    return text.length == 40 && RegExp(r'^[0-9a-fA-F]+$').hasMatch(text);
-  }
-
   /// Builds the task options for [url]. FTP links get the FTP options, with at
   /// most [_ftpMaxConnections] connections; the checksum is HTTP only.
   api_options.Options _buildOptions({
@@ -1812,6 +1831,9 @@ class _CreateTaskWindowPageState extends ConsumerState<CreateTaskWindowPage> {
                                         behavior: HitTestBehavior.opaque,
                                         onTap: () {
                                           _setUrlText(value);
+                                          // A request that came in meanwhile shows the details,
+                                          // where the link would change unseen.
+                                          if (mounted) _back();
                                           closeOverlay(dialogContext);
                                         },
                                         child: Padding(
@@ -1921,6 +1943,8 @@ bool _isTorrentUrl(String url) => PendingDownload(
   request: Request(url: url),
   options: api_options.Options(),
 ).isBt;
+
+bool _isBtHash(String text) => text.length == 40 && RegExp(r'^[0-9a-fA-F]+$').hasMatch(text);
 
 /// Chooses how a plain `ftp://` link is encrypted. The values are the
 /// `tls` option of an FTP task.

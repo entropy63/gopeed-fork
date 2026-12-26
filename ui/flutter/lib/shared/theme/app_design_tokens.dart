@@ -6,6 +6,8 @@ class AppDesignTokens {
   static const Size childWindowSize = Size(820, 620);
   // Added in this fork: the new-task window while it only asks for the link, and with a file list.
   static const Size createLinkWindowSize = Size(580, 296);
+  // The same without the window's own header, for the in-app modal.
+  static const Size createLinkModalSize = Size(580, 266);
   static const Size createFilesWindowSize = Size(820, 800);
   static const Size downloadProgressWindowSize = Size(500, 224);
   static const double downloadProgressDefaultDetailsHeight = 340;

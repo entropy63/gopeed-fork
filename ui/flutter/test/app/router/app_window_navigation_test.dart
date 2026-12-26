@@ -29,6 +29,7 @@ import 'package:gopeed/features/home/presentation/pages/home_page.dart';
 import 'package:gopeed/features/tasks/application/task_list_navigation.dart';
 import 'package:gopeed/features/tasks/application/tasks_controller.dart';
 import 'package:gopeed/features/tasks/presentation/pages/create_task_window_page.dart';
+import 'package:gopeed/shared/theme/app_design_tokens.dart';
 import 'package:gopeed/shared/widgets/app_text_field.dart';
 
 void main() {
@@ -102,10 +103,15 @@ void main() {
       expect(find.byKey(const ValueKey('app-window-modal')), findsOneWidget);
       expect(find.byType(HomePage, skipOffstage: false), findsOneWidget);
       final opened = router.routeInformationProvider.value;
-      final modalBounds = tester.getRect(find.byKey(const ValueKey('app-window-modal')));
-      expect(modalBounds.size, const Size(820, 620));
+      expect(tester.getSize(find.byType(CreateTaskWindowPage)), AppDesignTokens.createLinkModalSize);
       final padding = tester.widget<Padding>(find.byKey(const ValueKey('create-task-safe-content')));
       expect(padding.padding, EdgeInsets.zero);
+      // Not a web link, so nothing is looked up.
+      await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'ed2k://|file|a.zip|1|0|/');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(const ValueKey('app-window-modal'))), const Size(820, 620));
 
       await router.routeInformationProvider.didPushRouteInformation(before);
       await tester.pumpAndSettle();
@@ -154,18 +160,23 @@ void main() {
     // Not a web link, so nothing is looked up.
     await tester.enterText(find.byKey(const ValueKey('create-task-url-input')), 'ed2k://|file|a.zip|1|0|/');
     await tester.pump();
-    for (final size in [const Size(375, 667), const Size(768, 700), const Size(1280, 900)]) {
-      tester.view.physicalSize = size;
-      await tester.pumpAndSettle();
+    void expectInside(Size size) {
       final bounds = tester.getRect(find.byKey(const ValueKey('app-window-modal')));
       expect(bounds.left, greaterThan(0));
       expect(bounds.top, greaterThanOrEqualTo(0));
       expect(bounds.right, lessThan(size.width));
       expect(bounds.bottom, lessThanOrEqualTo(size.height));
+    }
+
+    for (final size in [const Size(375, 667), const Size(768, 700), const Size(1280, 900)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expectInside(size);
       expect(next.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(next);
       await tester.pumpAndSettle();
+      expectInside(size);
       expect(confirm.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(const ValueKey('create-task-back-button')));
@@ -225,6 +236,7 @@ void main() {
       expect(tester.widget<AppTextField>(url).controller!.text, 'https://example.com/file.zip');
       await tester.tap(find.byKey(const ValueKey('create-task-next-button')));
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(confirm);
       await tester.pump();
       await tester.tap(confirm);
