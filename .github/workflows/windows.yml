@@ -7,6 +7,11 @@ on:
         description: "Run the tests of this commit instead, for comparison. Nothing is handed back."
         required: false
         type: string
+      skip_tests:
+        description: "Build only, when the tests have just run on this code."
+        required: false
+        type: boolean
+        default: false
       repeat_remote_test:
         description: "Only repeat the remote access test, here and on unchanged Gopeed 2.0.0."
         required: false
@@ -72,11 +77,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Engine tests
-        if: ${{ !cancelled() && !inputs.repeat_remote_test }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.skip_tests }}
         shell: pwsh
         run: go test -tags nosqlite ./pkg/download/ ./pkg/api/ ./pkg/rest/
       - name: App tests
-        if: ${{ !cancelled() && !inputs.repeat_remote_test }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.skip_tests }}
         shell: pwsh
         working-directory: ui/flutter
         run: flutter test

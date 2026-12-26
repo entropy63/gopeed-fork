@@ -23,7 +23,7 @@ changes here are under the same licence.
 
 ## Beside an official Gopeed
 
-This build has its own window title (Gopeed Custom), its own pipe and its own data, in the `storage` folder
+This build has its own window title (Gopeed Custom), its own pipe, notification identity and data, in the `storage` folder
 beside the program. It leaves browser downloads, gopeed: links and magnet links with the Gopeed that has
 them until "Use for browser downloads and magnet links" is turned on in Settings.
 

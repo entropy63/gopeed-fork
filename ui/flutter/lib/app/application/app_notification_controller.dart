@@ -140,7 +140,7 @@ class AppNotificationController extends AsyncNotifier<AppNotificationState> {
     final windows = WindowsInitializationSettings(
       appName: 'Gopeed Custom',
       appUserModelId: 'com.gopeed.custom',
-      guid: '3c1bf3f4-3d91-4eaa-a33f-8705e71cf1ce',
+      guid: '16ca6284-5623-4b91-8693-4c6edf8b4e18',
       iconPath: windowsIconPath,
     );
 
