@@ -53,6 +53,9 @@ type Fetcher struct {
 	manager *FetcherManager
 	meta    *fetcher.FetcherMeta
 	handle  goed2k.TransferHandle
+	// started says that Start gave this task its transfer. Another task may have one for the same
+	// file, which is found by its hash (added in this fork).
+	started bool
 
 	waitCtx    context.Context
 	waitCancel context.CancelFunc
@@ -108,6 +111,7 @@ func (f *Fetcher) Start() error {
 				return err
 			}
 		}
+		f.started = true
 		return nil
 	}
 
@@ -122,6 +126,7 @@ func (f *Fetcher) Start() error {
 		return err
 	}
 	f.handle = handle
+	f.started = true
 	if handle.IsValid() && handle.IsPaused() {
 		if err := client.ResumeTransfer(handle.GetHash()); err != nil {
 			return err
@@ -174,6 +179,9 @@ func (f *Fetcher) Patch(req *base.Request, opts *base.Options) error {
 }
 
 func (f *Fetcher) Pause() error {
+	if !f.started { // added in this fork
+		return nil
+	}
 	handle := f.currentHandle()
 	if !handle.IsValid() {
 		return nil
@@ -186,6 +194,7 @@ func (f *Fetcher) Pause() error {
 		return err
 	}
 	f.handle = handle
+	f.started = false
 	return nil
 }
 
