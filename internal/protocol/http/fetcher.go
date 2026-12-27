@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -300,6 +301,8 @@ type Fetcher struct {
 	config *config
 	doneCh chan error
 
+	answeredWithPage bool // added in this fork, see AnsweredWithPage
+
 	impersonationSession *httpclient.ImpersonationSession
 
 	meta *fetcher.FetcherMeta
@@ -581,6 +584,9 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 	if !fromDisposition {
 		file.Name = appendFilenameExtension(file.Name, resp.Header.Get("Content-Type"))
 	}
+	// Added in this fork: a page the server names as a file was meant as one.
+	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	f.answeredWithPage = !fromDisposition && (kind == "text/html" || kind == "application/xhtml+xml")
 
 	res.Files = append(res.Files, file)
 	f.meta.Res = res
@@ -2369,7 +2375,7 @@ func (f *Fetcher) onDownloadComplete() {
 				if re := extractRequestError(conn.lastErr); re != nil {
 					finalErr = fmt.Errorf("connection %d failed: retries=%d, status=%d", conn.ID, conn.retryTimes, re.Code)
 				} else if conn.lastErr != nil {
-					finalErr = fmt.Errorf("connection %d failed: retries=%d, err=%v", conn.ID, conn.retryTimes, conn.lastErr)
+					finalErr = fmt.Errorf("connection %d failed: retries=%d, err=%w", conn.ID, conn.retryTimes, conn.lastErr)
 				} else {
 					finalErr = fmt.Errorf("connection %d failed: retries=%d", conn.ID, conn.retryTimes)
 				}
@@ -2621,6 +2627,12 @@ func (f *Fetcher) Pause() error {
 
 	f.setState(statePaused)
 	return nil
+}
+
+// AnsweredWithPage reports whether Resolve got a web page, often one to sign in at, in
+// place of a file. Added in this fork.
+func (f *Fetcher) AnsweredWithPage() bool {
+	return f.answeredWithPage
 }
 
 func (f *Fetcher) Close() error {

@@ -97,6 +97,8 @@ type Progress struct {
 	ExtractProgress int `json:"extractProgress"`
 	// ExtractMessage says why unpacking failed or why the archive was kept (added in this fork)
 	ExtractMessage string `json:"extractMessage,omitempty"`
+	// ExtractCode is ExtractMessage in one word (added in this fork)
+	ExtractCode FailCode `json:"extractCode,omitempty"`
 	// MultiPartBaseName is set for multi-part archives to group related parts
 	MultiPartBaseName string `json:"multiPartBaseName,omitempty"`
 	// MultiPartNumber is the part number for multi-part archives (1-indexed)
@@ -134,7 +136,8 @@ type Downloader struct {
 	fetcherMapLock     *sync.RWMutex
 	checkDuplicateLock *sync.Mutex
 	closed             atomic.Bool
-	after              afterState // added in this fork, see after.go
+	after              afterState             // added in this fork, see after.go
+	doorChanged        atomic.Pointer[func()] // added in this fork, see door.go
 
 	// claimedExtractions tracks which multi-part archives have been claimed for extraction
 	// Key: fullBaseName (e.g., "/path/archive.7z"), Value: taskID that claimed it
@@ -694,7 +697,11 @@ func (d *Downloader) ResolveWithID(id string, req *base.Request) (rr *ResolveRes
 		return nil, errors.New("resource resolution cancelled")
 	}
 	d.fetcherCache[id] = f
-	return &ResolveResult{ID: id, Res: f.Meta().Res, SuggestedDownloadDir: d.suggestedDownloadDir(f.Meta().Res)}, nil
+	rr = &ResolveResult{ID: id, Res: f.Meta().Res, SuggestedDownloadDir: d.suggestedDownloadDir(f.Meta().Res)}
+	if answer, ok := f.(interface{ AnsweredWithPage() bool }); ok { // added in this fork
+		rr.Page = answer.AnsweredWithPage()
+	}
+	return rr, nil
 }
 
 // ReleaseResolve is idempotent. A resource already transferred to a task is
@@ -1945,6 +1952,10 @@ func (d *Downloader) PutConfig(v *base.DownloaderStoreConfig) error {
 	if next.GithubMirror == nil {
 		next.GithubMirror = util.DeepClone(d.cfg.GithubMirror)
 	}
+	// Added in this fork: Gopeed's window does not know this setting and leaves it out.
+	if next.TetherDoor == nil {
+		next.TetherDoor = d.cfg.TetherDoor
+	}
 	if err := next.GithubMirror.Validate(); err != nil {
 		d.configLock.Unlock()
 		return err
@@ -1993,6 +2004,9 @@ func (d *Downloader) PutConfig(v *base.DownloaderStoreConfig) error {
 	// Added in this fork: turning seeding off stops the torrents that are seeding now.
 	if slices.Contains(changedProtocols, "bt") && d.seedingOff() {
 		go d.endAllSeeding()
+	}
+	if changed := d.doorChanged.Load(); changed != nil {
+		(*changed)()
 	}
 	return nil
 }
@@ -2282,6 +2296,9 @@ func (d *Downloader) handleOnErrorForFetcher(task *Task, err error, resetFetcher
 		task.lock.Unlock()
 		return
 	}
+	task.statusLock.Lock()
+	task.FailCode = CodeOf(err) // added in this fork
+	task.statusLock.Unlock()
 	d.Logger.Warn().Err(err).Msgf("task download failed, task id: %s", task.ID)
 	oldURL := ""
 	if task.Meta != nil && task.Meta.Req != nil {
@@ -3277,6 +3294,7 @@ func (d *Downloader) collectZipSplitFiles(dir, baseName string) []string {
 // handleExtractionResult handles the result of an extraction operation
 func (d *Downloader) handleExtractionResult(task *Task, extractErr error, archiveFiles []string, deleteAfterExtract bool) {
 	task.Progress.ExtractMessage = ""
+	task.Progress.ExtractCode = CodeOfUnpack(extractErr)
 	if extractErr != nil {
 		task.Progress.ExtractMessage = extractErr.Error()
 	}
@@ -3297,6 +3315,7 @@ func (d *Downloader) handleExtractionResult(task *Task, extractErr error, archiv
 			if reason := removeArchive(archiveFiles); reason != "" {
 				d.Logger.Warn().Msgf("archive kept after extraction, task id: %s: %s", task.ID, reason)
 				task.Progress.ExtractMessage = reason
+				task.Progress.ExtractCode = FailArchiveKept
 				d.emit(EventKeyProgress, task)
 				d.putTaskRecord(task, task.clone())
 			}

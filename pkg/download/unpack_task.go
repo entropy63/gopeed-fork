@@ -51,6 +51,7 @@ func (d *Downloader) handleUnpacked(task *Task, result *unpackResult, err error,
 	d.handleExtractionResult(task, err, volumes, deleteAfter)
 	if err == nil && deleteAfter && kept != "" {
 		task.Progress.ExtractMessage = kept
+		task.Progress.ExtractCode = FailArchiveKept
 		d.emit(EventKeyProgress, task)
 		d.putTaskRecord(task, task.clone())
 	}
@@ -146,7 +147,7 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 		}
 	}
 	for _, task := range owners {
-		d.setUnpackState(task, ExtractStatusQueued, 0, "")
+		d.setUnpackState(task, ExtractStatusQueued, 0, "", "")
 	}
 
 	job := NewExtractionJob("unpack:"+owners[0].ID, func() {
@@ -156,20 +157,22 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 	return len(jobs), nil
 }
 
-func (d *Downloader) setUnpackState(task *Task, status ExtractStatus, progress int, message string) {
+func (d *Downloader) setUnpackState(task *Task, status ExtractStatus, progress int, message string, code FailCode) {
 	task.Progress.ExtractStatus = status
 	task.Progress.ExtractProgress = progress
 	task.Progress.ExtractMessage = message
+	task.Progress.ExtractCode = code
 	d.emit(EventKeyProgress, task)
 	d.putTaskRecord(task, task.clone())
 }
 
 func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bool, password string) {
 	failed := map[*Task]string{}
+	codes := map[*Task]FailCode{}
 	kept := map[*Task]string{}
 	for i, job := range jobs {
 		for _, task := range job.owners {
-			d.setUnpackState(task, ExtractStatusExtracting, i*100/len(jobs), "")
+			d.setUnpackState(task, ExtractStatusExtracting, i*100/len(jobs), "", "")
 		}
 		result, err := unpackArchive(job.first, password, func(done, total int) {
 			if total <= 0 {
@@ -199,6 +202,7 @@ func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bo
 		for _, task := range job.owners {
 			if err != nil {
 				failed[task] = reason
+				codes[task] = CodeOfUnpack(err)
 			} else {
 				kept[task] = reason
 			}
@@ -206,9 +210,11 @@ func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bo
 	}
 	for _, task := range owners {
 		if message, ok := failed[task]; ok {
-			d.setUnpackState(task, ExtractStatusError, 0, message)
+			d.setUnpackState(task, ExtractStatusError, 0, message, codes[task])
+		} else if message, ok := kept[task]; ok {
+			d.setUnpackState(task, ExtractStatusDone, 100, message, FailArchiveKept)
 		} else {
-			d.setUnpackState(task, ExtractStatusDone, 100, kept[task])
+			d.setUnpackState(task, ExtractStatusDone, 100, "", "")
 		}
 	}
 }

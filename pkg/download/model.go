@@ -28,6 +28,8 @@ type ResolveResult struct {
 	// a single file, a category matches and its directory passes the white list
 	// check. It is a hint for the ui, the create call decides the final path.
 	SuggestedDownloadDir string `json:"suggestedDownloadDir,omitempty"`
+	// Page says that the server answered with a web page (added in this fork)
+	Page bool `json:"-"`
 }
 
 // TaskGroup stores the directory shared by independently scheduled tasks.
@@ -80,6 +82,10 @@ type Task struct {
 	// classified or renamed again. A task stored before this flag existed
 	// does not have it and keeps its directory and name.
 	NeedsPreparation bool `json:"needsPreparation,omitempty"`
+	// FailCode says why the task failed (added in this fork)
+	FailCode FailCode `json:"failCode,omitempty"`
+
+	unpackable *bool // whether a finished task holds an archive, see door.go
 
 	group *TaskGroup
 
@@ -191,6 +197,9 @@ func (t *Task) MarshalJSON() ([]byte, error) {
 func (t *Task) updateStatus(status base.Status) {
 	t.UpdatedAt = time.Now()
 	t.Status = status
+	if status != base.DownloadStatusError {
+		t.FailCode = ""
+	}
 	// A done task never leaves the done state, so there is no branch to clear
 	// DoneAt on other transitions.
 	if status == base.DownloadStatusDone {
