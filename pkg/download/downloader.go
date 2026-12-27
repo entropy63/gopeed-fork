@@ -148,10 +148,10 @@ type Downloader struct {
 	// takes d.lock with task.lock held. That cannot lock up, because of the rule above.
 	//
 	// A torrent that ends or is closed holds its own lock until none of its files is being
-	// read, and for some seconds more if another program has one open that is to be renamed
-	// or removed. Pausing it to make room, which is done with d.lock held, and reading its
-	// progress, with task.statusLock held, wait for that. Checking files takes longer, but
-	// then task.lock is held as well, and both leave the task alone.
+	// read here, but not while it waits for another program that has one open. Pausing it to
+	// make room, which is done with d.lock held, and reading its progress, with
+	// task.statusLock held, wait for that. Checking files takes longer, but then task.lock is
+	// held as well, and both leave the task alone.
 	lock               *sync.Mutex
 	configLock         *sync.RWMutex
 	settingsLock       sync.RWMutex // added in this fork, see settings

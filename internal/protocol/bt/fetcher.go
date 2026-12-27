@@ -55,6 +55,9 @@ type Fetcher struct {
 	// finished (added in this fork): the chosen files are complete. From then on the torrent only
 	// uploads: nothing is downloaded any more and the files keep their names.
 	finished bool
+	// inUseSince (added in this fork): since when another program holds up the end of the download,
+	// see finishDownloadLocked.
+	inUseSince time.Time
 
 	torrentReady    atomic.Bool
 	torrentUpload   atomic.Bool
@@ -226,7 +229,10 @@ func (f *Fetcher) start(finished bool) (err error) {
 			f.torrent.Piece(i).UpdateCompletion()
 		}
 	}
-	f.hideFiles(absent)
+	// The download is good without that, so a failure is only logged.
+	if err := f.storage.alone(f.fileChange(absent, hideUnselectedFile)); err != nil {
+		f.warn(err, "hide unselected torrent files failed")
+	}
 
 	files := f.torrent.Files()
 	// If the user does not specify the file to download, all files will be downloaded by default
@@ -260,6 +266,7 @@ func (f *Fetcher) start(finished bool) (err error) {
 func (f *Fetcher) setFinished(finished bool) {
 	again := f.finished && !finished
 	f.finished = finished
+	f.inUseSince = time.Time{}
 	if f.storage != nil {
 		f.storage.finished.Store(finished)
 	}
@@ -346,21 +353,28 @@ func (f *Fetcher) Pause() (err error) {
 func (f *Fetcher) Close() (err error) {
 	f.closeOnce.Do(func() {
 		f.torrentDropFunc()
-		f.mu.Lock()
-		defer f.mu.Unlock()
 		// Changed in this fork: see unselectedFiles.
-		var kept []*torrent.File
-		if f.finished && f.torrentReady.Load() {
-			kept, _ = f.unselectedFiles()
-		}
-		f.safeDrop()
-		if err := f.changeFiles(kept, removeUnselectedPart); err != nil {
+		files, removeParts := f.drop()
+		if err := files.alone(removeParts); err != nil {
 			f.warn(err, "remove unselected torrent files failed")
 		}
-		f.torrentReady.Store(false)
 		close(f.uploadDoneCh)
 	})
 	return nil
+}
+
+// drop closes the torrent and returns what is left to do with its files. That can take some
+// seconds, and by then f.mu is free: the progress of all tasks waits for it. Added in this fork.
+func (f *Fetcher) drop() (files *deferredFileStorage, removeParts func() error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.finished && f.torrentReady.Load() {
+		kept, _ := f.unselectedFiles()
+		removeParts = f.fileChange(kept, removeUnselectedPart)
+	}
+	f.safeDrop()
+	f.torrentReady.Store(false)
+	return f.storage, removeParts
 }
 
 func (f *Fetcher) safeDrop() {
@@ -672,13 +686,30 @@ func (f *Fetcher) finishDownloadLocked() (bool, error) {
 	if f.finished {
 		return true, nil
 	}
-	// Changed in this fork: see unselectedFiles.
+	// Changed in this fork: see unselectedFiles. There is one attempt each time, because the progress
+	// of all tasks waits for f.mu. If another program has a file open, the download is not finished
+	// yet: Wait and doUpload come back within a second, and give up after inUseLimit.
 	kept, unneeded := f.unselectedFiles()
-	if err := f.changeFiles(unneeded, removeUnselectedFile); err != nil {
+	var hideErr error
+	err := f.storage.tryAlone(f.fileChange(unneeded, removeUnselectedFile))
+	if err == nil {
+		hideErr = f.storage.tryAlone(f.fileChange(kept, hideUnselectedFile))
+	}
+	if fileInUse(err) || fileInUse(hideErr) {
+		if f.inUseSince.IsZero() {
+			f.inUseSince = time.Now()
+		}
+		if time.Since(f.inUseSince) < inUseLimit {
+			return false, nil
+		}
+	}
+	if err != nil {
 		return false, err
 	}
 	f.setFinished(true)
-	f.hideFiles(kept)
+	if hideErr != nil {
+		f.warn(hideErr, "hide unselected torrent files failed")
+	}
 	return true, nil
 }
 
@@ -745,33 +776,23 @@ func (f *Fetcher) finalFiles() (present []int) {
 	return present
 }
 
-// hideFiles gives unselected files their ".part" name. The download is good without that, so a
-// failure is only logged. Added in this fork.
-func (f *Fetcher) hideFiles(files []*torrent.File) {
-	if err := f.changeFiles(files, hideUnselectedFile); err != nil {
-		f.warn(err, "hide unselected torrent files failed")
-	}
-}
-
-// changeFiles runs change for files of the torrent while none of them is open here, because
-// Windows does not rename or remove an open file. Added in this fork.
-func (f *Fetcher) changeFiles(files []*torrent.File, change func(downloadDir, torrentRoot, torrentPath string) error) error {
+// fileChange returns a function that runs change for files of the torrent, or nil if there are
+// none. It is for alone and tryAlone of the storage, because Windows does not rename or remove an
+// open file. It needs f.mu only now, not when it runs. Added in this fork.
+func (f *Fetcher) fileChange(files []*torrent.File, change func(downloadDir, torrentRoot, torrentPath string) error) func() error {
 	if len(files) == 0 {
 		return nil
 	}
-	changeAll := func() error {
+	info, downloadDir := f.torrent.Info(), f.meta.Opts.Path
+	return func() error {
 		for _, file := range files {
-			root, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
-			if err := change(f.meta.Opts.Path, root, name); err != nil {
+			root, name := torrentFileLayout(info, file.FileInfo())
+			if err := change(downloadDir, root, name); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if f.storage == nil {
-		return changeAll()
-	}
-	return f.storage.alone(changeAll)
 }
 
 // Match the file storage layout, including its NoName convention for rootless
@@ -1015,8 +1036,8 @@ func (f *Fetcher) doUpload(fromUpload bool) {
 			// Changed in this fork: what follows the end of a download happens here if Wait has
 			// not done it yet. The seed limit can be reached already, and Close removes the parts
 			// of unselected files only from a finished torrent; and after another choice for a
-			// finished task nobody calls Wait. If it fails, Wait reports that. It is not tried
-			// here again, because a file in use takes seconds each time.
+			// finished task nobody calls Wait. If it fails, Wait reports that, and it is not
+			// tried here again.
 			done := fromUpload || tidyFailed && f.isDoneLocked()
 			if !done {
 				var err error

@@ -123,26 +123,36 @@ func (s *deferredFileStorage) Close() error {
 	return err
 }
 
-// alone runs change while no file of the torrent is open here. Files that are being written
-// stay open between two writes, so they are closed first; the next write opens them again.
-// change can run more than once. Added in this fork.
+// alone runs change while no file of the torrent is open here. If another program has one open, it
+// tries again for up to three seconds, so change can run more than once, and the caller should
+// hold no lock that others wait for. Added in this fork.
 func (s *deferredFileStorage) alone(change func() error) error {
+	return untilFree(func() error { return s.tryAlone(change) })
+}
+
+// tryAlone is alone with one attempt only. Files that are being written stay open between two
+// writes, so they are closed first; the next write opens them again. Added in this fork.
+func (s *deferredFileStorage) tryAlone(change func() error) error {
+	if change == nil {
+		return nil
+	}
+	if s == nil { // nothing is open here
+		return change()
+	}
 	s.mu.RLock()
 	closeWriters := s.torrent.CloseWriters
 	if s.closed {
 		closeWriters = nil
 	}
 	s.mu.RUnlock()
-	return untilFree(func() error {
-		s.files.Lock()
-		defer s.files.Unlock()
-		if closeWriters != nil {
-			if err := closeWriters(); err != nil && !errors.Is(err, os.ErrClosed) {
-				return err
-			}
+	s.files.Lock()
+	defer s.files.Unlock()
+	if closeWriters != nil {
+		if err := closeWriters(); err != nil && !errors.Is(err, os.ErrClosed) {
+			return err
 		}
-		return change()
-	})
+	}
+	return change()
 }
 
 // lastingCompletion knows which pieces are complete, also after the storage has been closed.
@@ -220,11 +230,15 @@ func (p filePiece) mark(do func() error) error {
 	})
 }
 
-// untilFree tries again for three seconds while Windows refuses because a file is open. Another
-// program, such as a virus scanner, can be the one that has it.
+// inUseLimit is how long a file that another program has open, such as a virus scanner, holds up
+// what is to be done with it.
+const inUseLimit = 3 * time.Second
+
+// untilFree tries again until inUseLimit while Windows refuses because a file is open.
 func untilFree(do func() error) error {
+	begun := time.Now()
 	err := do()
-	for try := 0; try < 30 && fileInUse(err); try++ {
+	for fileInUse(err) && time.Since(begun) < inUseLimit {
 		time.Sleep(100 * time.Millisecond)
 		err = do()
 	}

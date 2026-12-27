@@ -407,3 +407,50 @@ func TestBTRemovingAFileWaitsForOtherPrograms(t *testing.T) {
 		t.Fatalf("the file is still there: %v", err)
 	}
 }
+
+// Another program can hold up the end of a download, but not the progress of all the others,
+// which is read while this torrent's lock is waited for.
+func TestBTFileInUseHoldsNothingElseUp(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows refuses to remove an open file")
+	}
+	// No piece is shared, so a.bin goes as soon as b.bin is complete.
+	fixture := newBTFixture(t, map[string][]byte{
+		"a.bin": btPayload(32*1024, "a"), "b.bin": btPayload(32*1024, "b"),
+	}, 0)
+	f := btDownloadFetcher(t, nil)
+	btKeepSeeding(f)
+	btResolve(t, f, fixture.Magnet)
+	dir := t.TempDir()
+	f.Meta().Opts = &base.Options{Path: dir}
+	if err := f.Patch(nil, &base.Options{SelectFiles: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	unneeded := filepath.Join(dir, "bundle", "a.bin.part")
+	if err := os.MkdirAll(filepath.Dir(unneeded), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unneeded, []byte("left behind"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scanner, err := os.Open(unneeded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scanner.Close()
+	btStart(t, f)
+	btEventually(t, "the chosen file", f.isDone)
+	begun := time.Now()
+	if finished, err := f.finishDownload(); finished || err != nil {
+		t.Fatalf("finished although a file cannot be removed yet: %v, %v", finished, err)
+	}
+	if n := f.Progress().TotalDownloaded(); n != 32*1024 {
+		t.Fatalf("%d bytes are downloaded", n)
+	}
+	if took := time.Since(begun); took > time.Second {
+		t.Fatalf("the progress waited %v for another program", took)
+	}
+	scanner.Close()
+	btAwaitDone(t, f)
+	btAssertFolder(t, dir, "b.bin")
+}
