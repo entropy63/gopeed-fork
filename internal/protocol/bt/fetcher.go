@@ -239,7 +239,9 @@ func (f *Fetcher) start(finished bool) (err error) {
 		}
 		f.data.Progress = make(fetcher.Progress, len(f.meta.Opts.SelectFiles))
 	}
-	if !finished {
+	if finished {
+		f.logChangedFiles()
+	} else {
 		if len(f.meta.Opts.SelectFiles) == len(files) {
 			f.torrent.DownloadAll()
 		} else {
@@ -262,6 +264,7 @@ func (f *Fetcher) setFinished(finished bool) {
 		f.storage.finished.Store(finished)
 	}
 	if finished {
+		f.data.Reselected = false
 		f.torrent.DisallowDataDownload()
 	}
 	if !again {
@@ -285,6 +288,27 @@ func (f *Fetcher) setFinished(finished bool) {
 func (f *Fetcher) warn(err error, message string) {
 	if f.ctl != nil && f.ctl.Logger != nil {
 		f.ctl.Logger.Warn().Err(err).Msg(message)
+	}
+}
+
+// logChangedFiles writes one line if files of a finished download are gone or have another size.
+// Nothing downloads them again, and otherwise only the piece map would show it. Added in this fork.
+func (f *Fetcher) logChangedFiles() {
+	if f.ctl == nil || f.ctl.Logger == nil {
+		return
+	}
+	files := f.torrent.Files()
+	changed := 0
+	for _, index := range f.meta.Opts.SelectFiles {
+		_, name := torrentFileLayout(f.torrent.Info(), files[index].FileInfo())
+		info, err := os.Stat(filepath.Join(f.meta.Opts.Path, name))
+		if err != nil || info.Size() != files[index].Length() {
+			changed++
+		}
+	}
+	if changed > 0 {
+		f.ctl.Logger.Warn().Msgf("%d of %d files of a finished torrent are missing or have another size, torrent: %s",
+			changed, len(f.meta.Opts.SelectFiles), f.torrent.InfoHash())
 	}
 }
 
@@ -638,6 +662,10 @@ func (f *Fetcher) Wait() error {
 func (f *Fetcher) finishDownload() (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.finishDownloadLocked()
+}
+
+func (f *Fetcher) finishDownloadLocked() (bool, error) {
 	if !f.torrentReady.Load() || f.meta.Opts == nil || len(f.meta.Opts.SelectFiles) == 0 || !f.isDoneLocked() {
 		return false, nil
 	}
@@ -674,6 +702,10 @@ func (f *Fetcher) unselectedFiles() (kept, unneeded []*torrent.File) {
 			outer[files[i].EndPieceIndex()-1] = true
 		}
 	}
+	// What was there before another choice belongs to the user.
+	for _, i := range f.data.Earlier {
+		selected[i] = true
+	}
 	for i, file := range files {
 		switch {
 		case selected[i]:
@@ -699,6 +731,18 @@ func (f *Fetcher) absentUnselectedFiles() (absent []*torrent.File) {
 		}
 	}
 	return absent
+}
+
+// finalFiles returns the numbers of the files that exist under their final name. In a finished
+// torrent those are the chosen ones and whatever the user put there himself. Added in this fork.
+func (f *Fetcher) finalFiles() (present []int) {
+	for i, file := range f.torrent.Files() {
+		_, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
+		if _, err := os.Stat(filepath.Join(f.meta.Opts.Path, name)); err == nil {
+			present = append(present, i)
+		}
+	}
+	return present
 }
 
 // hideFiles gives unselected files their ".part" name. The download is good without that, so a
@@ -880,6 +924,7 @@ func (f *Fetcher) Patch(req *base.Request, opts *base.Options) error {
 
 			// Added in this fork: another choice makes a finished torrent download again.
 			if f.finished {
+				f.data.Earlier = f.finalFiles()
 				f.setFinished(false)
 				f.data.Reselected = true
 				f.torrent.AllowDataDownload()
@@ -951,6 +996,7 @@ func (f *Fetcher) doUpload(fromUpload bool) {
 	torrentClosed := f.torrent.Closed()
 	f.mu.Unlock()
 	var doneTime int64
+	tidyFailed := false
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -966,7 +1012,20 @@ func (f *Fetcher) doUpload(fromUpload bool) {
 				continue
 			}
 			f.refreshSeedBytesLocked()
-			if !fromUpload && !f.isDoneLocked() {
+			// Changed in this fork: what follows the end of a download happens here if Wait has
+			// not done it yet. The seed limit can be reached already, and Close removes the parts
+			// of unselected files only from a finished torrent; and after another choice for a
+			// finished task nobody calls Wait. If it fails, Wait reports that. It is not tried
+			// here again, because a file in use takes seconds each time.
+			done := fromUpload || tidyFailed && f.isDoneLocked()
+			if !done {
+				var err error
+				if done, err = f.finishDownloadLocked(); err != nil {
+					f.warn(err, "tidy up after the torrent download failed")
+				}
+				tidyFailed = err != nil
+			}
+			if !done {
 				f.mu.Unlock()
 				continue
 			}
@@ -1191,8 +1250,11 @@ type fetcherData struct {
 	// SeedTime is the time in seconds to seed after downloading is complete.
 	SeedTime int64
 	// Reselected (added in this fork): other files were chosen after the download had finished, so
-	// some of them can still be missing at the next start.
+	// some of them can still be missing at the next start. Over once all of them are complete.
 	Reselected bool
+	// Earlier (added in this fork): the numbers of the files that were on the disk before that.
+	// They stay there even if they are not chosen any more.
+	Earlier []int `json:",omitempty"`
 }
 
 func closeClient() error {

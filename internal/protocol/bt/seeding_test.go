@@ -3,9 +3,11 @@ package bt
 // Added in this fork of Gopeed (27 December 2026).
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"github.com/rs/zerolog"
 )
 
 // btKeepSeeding must be called before the torrent is resolved, which reads the settings again.
@@ -203,6 +206,122 @@ func TestBTRestartWithSeeding(t *testing.T) {
 				if err != nil || string(data) != "something else" {
 					t.Fatalf("the user's file changed: %q, %v", data, err)
 				}
+			}
+		})
+	}
+}
+
+// The seed limit can be reached before the download ends. The torrent then closes at once, and the
+// part of the unselected file has to go all the same.
+func TestBTSeedLimitReachedWhenTheDownloadEnds(t *testing.T) {
+	fixture := newBTFixture(t, map[string][]byte{
+		"a.bin": btPayload(20*1024, "a"), "b.bin": btPayload(48*1024, "b"),
+	}, 0)
+	f := btDownloadFetcher(t, nil)
+	btResolve(t, f, fixture.Magnet)
+	dir := t.TempDir()
+	f.Meta().Opts = &base.Options{Path: dir}
+	if err := f.Patch(nil, &base.Options{SelectFiles: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	f.data.SeedBytes = 1 << 20 // many times the size of b.bin
+	btStart(t, f)
+	// Nobody calls Wait here: it would hide the mistake whenever it is the first to see the end.
+	closed := make(chan error, 1)
+	go func() { closed <- f.WaitUpload() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the torrent goes on beyond its seed limit")
+	}
+	btAssertFolder(t, dir, "b.bin")
+	fixture.AssertFiles(t, dir, filepath.Join("bundle", "b.bin"))
+}
+
+// Another choice for a finished torrent downloads again, without anybody calling Wait. It has to
+// count as finished afterwards, and to leave alone what was downloaded before.
+func TestBTAnotherChoiceIsFinishedOnce(t *testing.T) {
+	for name, choice := range map[string][]int{"one more": {1, 2}, "another one": {2}} {
+		t.Run(name, func(t *testing.T) {
+			// b.bin shares a piece with both neighbours, c.bin with b.bin and d.bin.
+			fixture := newBTFixture(t, map[string][]byte{
+				"a.bin": btPayload(20*1024, "a"), "b.bin": btPayload(48*1024, "b"),
+				"c.bin": btPayload(40*1024, "c"), "d.bin": btPayload(20*1024, "d"),
+			}, 0)
+			f, dir := btFinishSelected(t, fixture, 1)
+			btAssertFolder(t, dir, "a.bin.part", "b.bin", "c.bin.part")
+			if err := f.Patch(nil, &base.Options{SelectFiles: choice}); err != nil {
+				t.Fatal(err)
+			}
+			finished := func() bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.finished && !f.data.Reselected
+			}
+			if finished() {
+				t.Fatal("finished without the newly chosen file")
+			}
+			f.torrent.AddPeers([]torrent.PeerInfo{{Addr: fixture.Seeder.ListenAddrs()[0]}})
+			btEventually(t, "the newly chosen file to be finished", finished)
+
+			// After a restart it only uploads.
+			checkpoint := btStore(t, f)
+			btCloseForRestart(t, f)
+			btAssertFolder(t, dir, "b.bin", "c.bin")
+			restored := btRestore(t, checkpoint)
+			btKeepSeeding(restored)
+			if err := restored.Upload(); err != nil {
+				t.Fatal(err)
+			}
+			if !restored.isDone() {
+				t.Fatal("no longer finished after a restart")
+			}
+			if err := restored.Close(); err != nil {
+				t.Fatal(err)
+			}
+			btAssertFolder(t, dir, "b.bin", "c.bin")
+			fixture.AssertFiles(t, dir, filepath.Join("bundle", "b.bin"), filepath.Join("bundle", "c.bin"))
+		})
+	}
+}
+
+// Nothing downloads a finished file again, so the log has to tell when it is gone or damaged.
+func TestBTLogsChangedFilesOfAFinishedTorrent(t *testing.T) {
+	for name, test := range map[string]struct {
+		change func(name string) error
+		lines  int
+	}{
+		"as it was": {func(string) error { return nil }, 0},
+		"gone":      {os.Remove, 1},
+		"cut off":   {func(name string) error { return os.Truncate(name, 1000) }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newBTFixture(t, map[string][]byte{
+				"a.bin": btPayload(20*1024, "a"), "b.bin": btPayload(48*1024, "b"),
+			}, 0)
+			f, dir := btFinishSelected(t, fixture, 1)
+			checkpoint := btStore(t, f)
+			btCloseForRestart(t, f)
+			if err := test.change(filepath.Join(dir, "bundle", "b.bin")); err != nil {
+				t.Fatal(err)
+			}
+			restored := btRestore(t, checkpoint)
+			btKeepSeeding(restored)
+			var written bytes.Buffer
+			logger := zerolog.New(&written)
+			restored.ctl.Logger = &logger
+			if err := restored.Upload(); err != nil {
+				t.Fatal(err)
+			}
+			// Nothing writes to the log any more after this.
+			if err := restored.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(written.String(), "1 of 1 files of a finished torrent"); got != test.lines {
+				t.Fatalf("%d lines, want %d: %s", got, test.lines, written.String())
 			}
 		})
 	}
