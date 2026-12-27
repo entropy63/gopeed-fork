@@ -19,6 +19,7 @@ import (
 
 	goapi "github.com/GopeedLab/gopeed/pkg/api"
 	"github.com/GopeedLab/gopeed/pkg/base"
+	"github.com/GopeedLab/gopeed/pkg/door"
 	"github.com/GopeedLab/gopeed/pkg/download"
 	"github.com/GopeedLab/gopeed/pkg/mcpserver"
 	"github.com/GopeedLab/gopeed/pkg/rest/model"
@@ -33,6 +34,8 @@ var (
 
 	Downloader *download.Downloader
 	APIService *goapi.Service
+
+	closeDoor = func() {} // added in this fork: the narrow pipe for Tether
 )
 
 const (
@@ -129,6 +132,9 @@ func Start(startCfg *model.StartConfig) (port int, err error) {
 	if err := Downloader.ContinueOnStartup(); err != nil {
 		Downloader.Logger.Warn().Err(err).Msg("auto-start tasks failed")
 	}
+	if startCfg.NativeMode && startCfg.ProductionMode { // the installed app only, never a test
+		closeDoor = door.Keep(Downloader)
+	}
 	if !startCfg.APIEnabled() {
 		return 0, nil
 	}
@@ -150,6 +156,8 @@ func Start(startCfg *model.StartConfig) (port int, err error) {
 func Stop() {
 	runtimeMu.Lock()
 	defer runtimeMu.Unlock()
+	closeDoor()
+	closeDoor = func() {}
 	if err := apiServer.stopLocked(); err != nil && Downloader != nil {
 		Downloader.Logger.Warn().Err(err).Msg("shutdown server failed")
 	}

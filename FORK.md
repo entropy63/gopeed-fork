@@ -22,6 +22,11 @@ changes here are under the same licence.
   again after a restart. Upload during a download stays on.
 - A switch in the side bar, "When all downloads finish": Sleep or Shut down (Windows only). One time only,
   after a 60 second countdown with Cancel. Paused downloads hold it up; failed ones and seeding do not.
+- A second, narrow named pipe lets the program Tether show and steer the downloads, for this Windows user on
+  this PC only. It knows a short list of actions (docs/tether-door.md), never tells a path, an address or a
+  sign-in, and deletes only a download's own files, into the Recycle Bin. `"tetherDoor": false` in the
+  settings closes it.
+- A name in a torrent, a file or an extension can no longer lead out of the download's folder.
 
 ## Beside an official Gopeed
 
