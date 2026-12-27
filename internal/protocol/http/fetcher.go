@@ -364,6 +364,8 @@ type Fetcher struct {
 	prefetchErr      error         // Error during prefetch (if any)
 	prefetchStopCh   chan struct{} // Signal to stop prefetch
 	prefetchExitCh   chan struct{} // Closed when the prefetch goroutine exits
+	withoutPrefetch  bool          // added in this fork, see WithoutPrefetch
+	prefetchHeld     atomic.Bool   // the prefetch waits for Start (added in this fork)
 	resolveFallback  atomic.Bool   // Resolve prefetch is still available until the first Range request takes over
 
 	// Target file
@@ -620,7 +622,11 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 		f.prefetchStopCh = make(chan struct{})
 		f.prefetchExitCh = make(chan struct{})
 		f.resolveFallback.Store(true)
-		go f.asyncPrefetch()
+		if f.withoutPrefetch {
+			f.prefetchHeld.Store(true)
+		} else {
+			go f.asyncPrefetch()
+		}
 	}
 
 	// If start was called before resolve completed, auto-start
@@ -779,6 +785,11 @@ func (f *Fetcher) stopPrefetch() {
 		// Already closed
 	default:
 		close(f.prefetchStopCh)
+	}
+	if f.prefetchHeld.CompareAndSwap(true, false) { // added in this fork: it never began
+		f.closeResolveRespLocked()
+		f.prefetchDone.Store(true)
+		close(f.prefetchExitCh)
 	}
 	if f.resolveResp != nil {
 		f.resolveResp.Body.Close()
@@ -996,6 +1007,9 @@ func (f *Fetcher) doStart() error {
 	// For non-range resources, the response will be used directly
 	var prefetchedBytes int64
 	if f.meta.Res.Range {
+		if f.prefetchHeld.CompareAndSwap(true, false) { // added in this fork
+			go f.asyncPrefetch()
+		}
 		// Read the size once and judge completeness by it alone: Resolve may have
 		// written every byte before it sets prefetchDone, and a snapshot that
 		// covers the whole file would otherwise finish without copying it.
@@ -2627,6 +2641,13 @@ func (f *Fetcher) Pause() error {
 
 	f.setState(statePaused)
 	return nil
+}
+
+// WithoutPrefetch makes Resolve fetch nothing in advance. The answer stays open unread, so a
+// link that works only once can still be downloaded, and Start goes on from there. Added in
+// this fork.
+func (f *Fetcher) WithoutPrefetch() {
+	f.withoutPrefetch = true
 }
 
 // AnsweredWithPage reports whether Resolve got a web page, often one to sign in at, in
