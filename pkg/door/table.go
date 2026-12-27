@@ -127,9 +127,19 @@ func (t *table) since(run string, counter uint64) changes {
 		return 1
 	})
 	if len(all) > rowsPerAnswer {
+		left := all[rowsPerAnswer:]
 		all = all[:rowsPerAnswer]
 		found.more = true
 		found.counter = all[rowsPerAnswer-1].rev
+		if found.full {
+			// A counter from before what is forgotten would only bring this same answer again.
+			// What did not fit becomes a change after everything so far.
+			found.counter = t.rev
+			for _, one := range left {
+				t.rev++
+				t.rows[one.id].rev = t.rev
+			}
+		}
 	}
 	for _, one := range all {
 		if one.view != nil {

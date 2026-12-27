@@ -125,6 +125,7 @@ type reply struct {
 	Files       []fileRow   `json:"files"`
 	Folders     []numbered  `json:"folders"`
 	IDs         []string    `json:"ids"`
+	Missing     int         `json:"missing"`
 }
 
 func read(t *testing.T, line []byte) reply {
@@ -594,6 +595,7 @@ func TestDoorTorrentsThatAreRefused(t *testing.T) {
 	for name, c := range map[string]struct{ torrent, why string }{
 		"leads out": {torrentOf(t, "film", []string{`..\..\evil.exe`}), "unsafe-name"},
 		"broken":    {base64.StdEncoding.EncodeToString([]byte("d4:infod")), codeBadTorrent},
+		"no info":   {base64.StdEncoding.EncodeToString([]byte("d4:infoi5ee")), codeBadTorrent},
 	} {
 		if _, got := lookAtTorrent(t, door, c.torrent); got.State != "failed" || got.Why.Code != c.why {
 			t.Errorf("%s: %+v", name, got)
@@ -691,6 +693,11 @@ func TestDoorAfterAllFinish(t *testing.T) {
 	if counting.Seconds < 30 || counting.Seconds > 60 {
 		t.Errorf("%+v", counting)
 	}
+	// Chosen again during the countdown: it counts from the start, for the same downloads.
+	time.Sleep(1100 * time.Millisecond)
+	if got := wantOK(t, door, `{"do":"after","action":"sleep"}`).After; got.Phase != "counting" || got.Seconds < 59 {
+		t.Errorf("chosen again: %+v", got)
+	}
 	if got := wantOK(t, door, `{"do":"after","action":"nothing"}`).After; got.Action != "nothing" || got.Phase != "off" || got.Seconds != 0 {
 		t.Fatalf("%+v", got)
 	}
@@ -733,7 +740,7 @@ func TestDoorDocumentIsComplete(t *testing.T) {
 	for _, code := range []download.FailCode{
 		download.FailNotFound, download.FailSignIn, download.FailServerBusy, download.FailServer, download.FailRefused,
 		download.FailNoConnection, download.FailTimeout, download.FailCertificate, download.FailChanged, download.FailDamaged,
-		download.FailDiskFull, download.FailNoAccess, download.FailMissing, download.FailUnsafeName, download.FailAlreadyThere,
+		download.FailDiskFull, download.FailNoAccess, download.FailMissing, download.FailUnsafeName, download.FailBadName, download.FailAlreadyThere,
 		download.FailUnsupported, download.FailNeedsPassword, download.FailWrongPassword, download.FailNoArchive,
 		download.FailArchiveKept, download.FailNotFinished, download.FailBusy, download.FailUnknown,
 	} {
@@ -743,9 +750,112 @@ func TestDoorDocumentIsComplete(t *testing.T) {
 	}
 	for _, code := range []download.StayCode{
 		download.StayNoBin, download.StayTooBig, download.StayInUse, download.StayShared, download.StayFinished, download.StayUnsafe,
+		download.StayBefore, download.StayOther,
 	} {
 		if because(code).Code != string(code) {
 			t.Errorf("%q has no sentence", code)
+		}
+	}
+}
+
+// More unfinished downloads than one answer holds, and so many removed ones that the first
+// changes are forgotten. The answers used to begin again and again and never end.
+func TestDoorListEndsAlsoAfterManyRemovals(t *testing.T) {
+	table := newTable()
+	unfinished := make([]download.DownloadView, 250)
+	for i := range unfinished {
+		unfinished[i].ID = fmt.Sprint("u", i)
+	}
+	all := slices.Clone(unfinished)
+	for i := range maxGone + 500 {
+		all = append(all, download.DownloadView{ID: fmt.Sprint("x", i)})
+	}
+	table.update(all)
+	table.update(unfinished)
+
+	known := map[string]bool{}
+	run, since := "", uint64(0)
+	for asked := 1; ; asked++ {
+		if asked > 5 {
+			t.Fatal("it never ends")
+		}
+		got := table.since(run, since)
+		if got.full != (asked == 1) {
+			t.Fatalf("answer %d: full %v", asked, got.full)
+		}
+		for _, view := range got.views {
+			known[view.ID] = true
+		}
+		run, since = table.run, got.counter
+		if !got.more {
+			break
+		}
+	}
+	if len(known) != len(unfinished) {
+		t.Fatalf("told of %d", len(known))
+	}
+	// And from then on it is quiet, also for somebody who knew all of them before.
+	if got := table.since(run, since); got.full || got.more || len(got.views)+len(got.gone) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A result is kept only while somebody asks about it: it holds a connection open.
+func TestDoorForgetsAResultNobodyAsksAbout(t *testing.T) {
+	door, _ := testDoor(t)
+	if door.looks.unasked != 2*time.Minute {
+		t.Fatalf("kept for %v", door.looks.unasked)
+	}
+	door.looks.unasked, door.looks.tidy = 500*time.Millisecond, 50*time.Millisecond
+	look, got := lookAtTorrent(t, door, torrentOf(t, "film", []string{"a.mkv"}))
+	if got.State != "ready" {
+		t.Fatalf("%+v", got)
+	}
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		door.looks.lock.Lock()
+		left := len(door.looks.open)
+		door.looks.lock.Unlock()
+		if left == 0 {
+			break
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("it is kept")
+		}
+	}
+	wantCode(t, codeNoSuchLook, door, `{"do":"download","look":%q,"folder":0}`, look)
+}
+
+// The torrent finds a file of the same name on the disk. Cancelling leaves it.
+func TestDoorCancelledTorrentLeavesAnOldFile(t *testing.T) {
+	door, dir := testDoor(t)
+	old := filepath.Join(dir, "film", "a.txt")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("from before, longer than in the torrent"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	begun := make(chan struct{}, 1)
+	door.engine.Listener(func(event *download.Event) {
+		if event.Key == download.EventKeyStart {
+			begun <- struct{}{}
+		}
+	})
+	look, _ := lookAtTorrent(t, door, torrentOf(t, "film", []string{"a.txt"}, []string{"b.txt"}))
+	id := wantOK(t, door, `{"do":"download","look":%q,"folder":0}`, look).IDs[0]
+	select {
+	case <-begun:
+	case <-time.After(20 * time.Second):
+		t.Fatal("it never began")
+	}
+	got := wantOK(t, door, `{"do":"cancel","id":%q}`, id)
+	if got.Stayed < 1 || got.Why == nil || got.Why.Code != "there-before" || !got.FolderStays {
+		t.Fatalf("%+v, %+v", got, got.Why)
+	}
+	// While it runs the engine may call it differently.
+	if _, err := os.Stat(old); err != nil {
+		if _, err := os.Stat(old + ".part"); err != nil {
+			t.Fatalf("the old file is gone: %v", err)
 		}
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 const (
 	pipePrefix = `\\.\pipe\gopeed_custom_tether_`
-	callers    = 8 // at the same time
+	callers    = 4 // at the same time
 	pipeBuffer = 64 << 10
 )
 

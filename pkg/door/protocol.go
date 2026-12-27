@@ -85,6 +85,7 @@ var texts = map[string]string{
 	string(download.FailNoAccess):      "The PC is not allowed to write to this folder.",
 	string(download.FailMissing):       "A file or folder is not there any more.",
 	string(download.FailUnsafeName):    "A name in it leads out of its folder, so it was refused.",
+	string(download.FailBadName):       "Windows cannot store a file that is called like one in this download.",
 	string(download.FailAlreadyThere):  "This torrent is already in the list.",
 	string(download.FailUnsupported):   "This is not supported.",
 	string(download.FailNeedsPassword): "The archive needs a password.",
@@ -100,6 +101,8 @@ var texts = map[string]string{
 	string(download.StayShared):   "Another download in the list has the same files, so they were kept.",
 	string(download.StayFinished): "The download finished just before, so its files were kept.",
 	string(download.StayUnsafe):   "The files are not where they belong, so nothing was touched.",
+	string(download.StayBefore):   "These files were there before the download, so they were kept.",
+	string(download.StayOther):    "The file has changed since it was downloaded, so it was kept.",
 }
 
 // reason is a code with its sentence.

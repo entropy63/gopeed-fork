@@ -50,9 +50,9 @@ type lookAt struct {
 type looks struct {
 	engine *download.Downloader
 
-	// How long it looks at most, how long without anybody asking, how long a result is kept,
+	// How long it looks at most, how long it or its result is kept without anybody asking,
 	// and how often it tidies up.
-	atMost, unasked, kept, tidy time.Duration
+	atMost, unasked, tidy time.Duration
 
 	lock  sync.Mutex
 	open  map[string]*lookAt
@@ -62,7 +62,7 @@ type looks struct {
 func newLooks(engine *download.Downloader) *looks {
 	return &looks{
 		engine: engine, open: map[string]*lookAt{},
-		atMost: 10 * time.Minute, unasked: 2 * time.Minute, kept: 10 * time.Minute, tidy: 15 * time.Second,
+		atMost: 10 * time.Minute, unasked: 2 * time.Minute, tidy: 15 * time.Second,
 	}
 }
 
@@ -95,10 +95,12 @@ func (l *looks) start(address string, torrent, file bool) *lookAt {
 		}
 		if err != nil {
 			look.state, look.why = missed, lookFailed(err, file)
+			l.drop(look) // the engine may still hold something of it
 			return
 		}
 		if found.Res == nil || len(found.Res.Files) == 0 {
 			look.state, look.why = missed, codeUnknown
+			l.drop(look)
 			return
 		}
 		look.state, look.found, look.folders = ready, found, folders
@@ -114,12 +116,12 @@ func (l *looks) resolve(name, address string) (found *download.ResolveResult, er
 			found, err = nil, errors.New("looking at the link failed")
 		}
 	}()
-	return l.engine.ResolveWithID(name, &base.Request{URL: address})
+	return l.engine.LookWithID(name, &base.Request{URL: address})
 }
 
 func lookFailed(err error, file bool) string {
 	code := download.CodeOf(err)
-	if file && (code == download.FailUnknown || code == download.FailNoConnection) {
+	if file && (code == download.FailDamaged || code == download.FailUnknown || code == download.FailNoConnection) {
 		return codeBadTorrent // nothing was asked of any server
 	}
 	return string(code)
@@ -161,7 +163,7 @@ func (l *looks) tidyLocked() {
 		silent := now.Sub(look.asked)
 		switch {
 		case look.using:
-		case look.state == looking && silent > l.unasked, look.state != looking && silent > l.kept:
+		case silent > l.unasked:
 			delete(l.open, id)
 			look.state = missed
 			l.drop(look)
@@ -403,7 +405,8 @@ type downloadAsked struct {
 
 type started struct {
 	answer
-	IDs []string `json:"ids"`
+	IDs     []string `json:"ids"`
+	Missing int      `json:"missing,omitempty"`
 }
 
 func (door *Door) download(asked *downloadAsked) (result, *reason) {
@@ -428,7 +431,7 @@ func (door *Door) download(asked *downloadAsked) (result, *reason) {
 	if asked.Files != nil {
 		files = slices.Sorted(slices.Values(*asked.Files))
 	}
-	ids, err := door.engine.CreateFrom(look.found, look.folders[*asked.Folder], files)
+	ids, missing, err := door.engine.CreateFrom(look.found, look.folders[*asked.Folder], files)
 
 	l.lock.Lock()
 	defer l.lock.Unlock()
@@ -439,7 +442,7 @@ func (door *Door) download(asked *downloadAsked) (result, *reason) {
 		return nil, failed(err) // it can be tried again, with another folder for example
 	}
 	delete(l.open, look.id)
-	return &started{IDs: ids}, nil
+	return &started{IDs: ids, Missing: missing}, nil
 }
 
 func (look *lookAt) check(asked *downloadAsked) *reason {

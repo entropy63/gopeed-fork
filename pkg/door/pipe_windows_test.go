@@ -239,32 +239,78 @@ func TestDoorSlowCallersAreCutOff(t *testing.T) {
 		tasks = append(tasks, seed(fmt.Sprint("p", i), dir, strings.Repeat("ب", 400), base.DownloadStatusPause, i))
 	}
 	door, _ := testDoor(t, tasks...)
-	name, open := openDoor(t, door, patience{
-		silent: time.Second, half: 300 * time.Millisecond, write: 300 * time.Millisecond, leave: 300 * time.Millisecond,
-	})
+	for kind, c := range map[string]struct {
+		says string
+		cut  func(*testing.T, *os.File)
+	}{
+		"half a question": {`{"do":`, func(t *testing.T, slow *os.File) { wantCut(t, slow) }},
+		"silent":          {"", func(t *testing.T, slow *os.File) { wantCut(t, slow) }},
+		// The answer is larger than the pipe holds, and never read.
+		"deaf": {`{"do":"list"}` + "\n", func(t *testing.T, slow *os.File) {
+			for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(50 * time.Millisecond) {
+				if _, err := slow.Write([]byte("\n")); err != nil {
+					return
+				}
+			}
+			t.Fatal("it is still connected")
+		}},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			name, open := openDoor(t, door, patience{
+				silent: time.Second, half: 300 * time.Millisecond, write: 300 * time.Millisecond, leave: 300 * time.Millisecond,
+			})
+			defer open.close()
+			slow := dial(t, name)
+			if c.says != "" {
+				say(t, slow, c.says)
+			}
+			caller := dial(t, name)
+			reader := bufio.NewReader(caller)
+			for i := range 10 {
+				say(t, caller, fmt.Sprintf(`{"do":"list","n":%d}`+"\n", i))
+				if got := hear(t, reader); got.N != int64(i) || len(got.Rows) != 200 {
+					t.Fatalf("%d: %d rows", got.N, len(got.Rows))
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			c.cut(t, slow)
+		})
+	}
+}
+
+// Few places, because each costs a waiting thread: three callers talk side by side, and the
+// fourth takes the place of the one who has been silent the longest.
+func TestDoorHasFewPlaces(t *testing.T) {
+	door, _ := testDoor(t)
+	name, open := openDoor(t, door, usualPatience)
 	defer open.close()
-
-	half := dial(t, name)
-	say(t, half, `{"do":`)
-	deaf := dial(t, name)
-	say(t, deaf, `{"do":"list"}`+"\n") // the answer is larger than the pipe holds, and never read
-	silent := dial(t, name)
-
-	caller := dial(t, name)
-	reader := bufio.NewReader(caller)
-	for i := range 10 {
-		say(t, caller, fmt.Sprintf(`{"do":"list","n":%d}`+"\n", i))
-		if got := hear(t, reader); got.N != int64(i) || len(got.Rows) != 200 {
-			t.Fatalf("%d: %d rows", got.N, len(got.Rows))
+	if n := len(open.(*server).pipes); n != 4 {
+		t.Fatalf("%d places", n)
+	}
+	var files []*os.File
+	var readers []*bufio.Reader
+	talk := func(i int) {
+		t.Helper()
+		say(t, files[i], fmt.Sprintf(`{"do":"list","n":%d}`+"\n", i))
+		if got := hear(t, readers[i]); got.N != int64(i) {
+			t.Fatalf("%+v", got)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
-	wantCut(t, half)
-	wantCut(t, silent)
-	time.Sleep(400 * time.Millisecond)
-	if _, err := deaf.Write([]byte("\n")); err == nil {
-		t.Fatal("the one that never reads is still connected")
+	for i := range 4 {
+		if i == 3 { // all three are still there, and the second is now the most silent
+			talk(1)
+			talk(0)
+			talk(2)
+		}
+		files = append(files, dial(t, name))
+		readers = append(readers, bufio.NewReader(files[i]))
+		talk(i)
 	}
+	wantCut(t, readers[1])
+	talk(0)
+	talk(2)
+	talk(3)
 }
 
 func TestDoorQuestionThatIsTooLarge(t *testing.T) {
