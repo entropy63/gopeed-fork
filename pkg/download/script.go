@@ -35,7 +35,7 @@ type ScriptPayload struct {
 
 // getScriptPaths extracts script paths from config
 func (d *Downloader) getScriptPaths() []string {
-	cfg := d.cfg.DownloaderStoreConfig
+	cfg := d.settings()
 	if cfg == nil {
 		return nil
 	}

@@ -39,7 +39,7 @@ type WebhookPayload struct {
 // getWebhookUrls extracts webhook URLs from config
 // Supports both new webhook config format and legacy extra field for backward compatibility
 func (d *Downloader) getWebhookUrls() []string {
-	cfg := d.cfg.DownloaderStoreConfig
+	cfg := d.settings()
 	if cfg == nil {
 		return nil
 	}

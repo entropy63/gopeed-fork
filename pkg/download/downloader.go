@@ -130,8 +130,19 @@ type Downloader struct {
 	watchedTasks   sync.Map
 	listener       Listener
 
+	// The order in which locks are taken (written down in this fork). Whoever holds one may
+	// only take those further down:
+	//
+	//	d.lock (the list and the queue), task.lock, task.lifetime.mu, task.statusLock
+	//	d.configLock (one change of the settings at a time, also while they are stored)
+	//	d.settingsLock (nothing at all is done while it is held)
+	//
+	// With d.lock held the lock of a task is only tried, never waited for: it can be in use
+	// for as long as a server takes to answer. For the same reason d.configLock, which is
+	// held over the disk, is not taken with d.lock held; settings() does not need it.
 	lock               *sync.Mutex
 	configLock         *sync.RWMutex
+	settingsLock       sync.RWMutex // added in this fork, see settings
 	fetcherMapLock     *sync.RWMutex
 	checkDuplicateLock *sync.Mutex
 	closed             atomic.Bool
@@ -521,7 +532,7 @@ func (d *Downloader) setupFetcher(fm fetcher.FetcherManager, fetcher fetcher.Fet
 			return nil
 		}
 		if requestProxy == nil {
-			return d.cfg.Proxy.ToHandler()
+			return d.settings().Proxy.ToHandler()
 		}
 		switch requestProxy.Mode {
 		case base.RequestProxyModeNone:
@@ -529,7 +540,7 @@ func (d *Downloader) setupFetcher(fm fetcher.FetcherManager, fetcher fetcher.Fet
 		case base.RequestProxyModeCustom:
 			return requestProxy.ToHandler()
 		default:
-			return d.cfg.Proxy.ToHandler()
+			return d.settings().Proxy.ToHandler()
 		}
 	}
 	fetcher.Setup(ctl)
@@ -789,7 +800,7 @@ func (d *Downloader) remainRunningCount() int {
 			runningCount++
 		}
 	}
-	return d.cfg.MaxRunning - runningCount
+	return d.settings().MaxRunning - runningCount
 }
 
 func (d *Downloader) CreateDirect(req *base.Request, opts *base.Options) (taskId string, err error) {
@@ -1264,7 +1275,7 @@ func (d *Downloader) continueOnce(wanted []*Task, mayRetry bool) (paused []*Task
 			tasks = append(tasks, task)
 		}
 	}
-	starting := max(0, min(d.cfg.MaxRunning, len(tasks)))
+	starting := max(0, min(d.settings().MaxRunning, len(tasks)))
 	missing := 0
 	if starting > 0 {
 		missing = starting - d.remainRunningCount()
@@ -1379,7 +1390,7 @@ func (d *Downloader) ContinueBatch(filter *TaskFilter) (err error) {
 // ready to accept connections. Continue(nil) intentionally preserves the same
 // continue-all semantics exposed by the API, including retrying failed tasks.
 func (d *Downloader) ContinueOnStartup() error {
-	if !d.cfg.DownloaderStoreConfig.AutoStartTasks {
+	if !d.settings().AutoStartTasks {
 		return nil
 	}
 	return d.Continue(nil)
@@ -1997,10 +2008,23 @@ func (d *Downloader) getTasksByFilter(filter *TaskFilter) []*Task {
 	return tasks
 }
 
+// settings returns the settings as they are now, for reading only: a change replaces them as a
+// whole and never touches what was returned here. Added in this fork.
+func (d *Downloader) settings() *base.DownloaderStoreConfig {
+	d.settingsLock.RLock()
+	defer d.settingsLock.RUnlock()
+	return d.cfg.DownloaderStoreConfig
+}
+
+// replaceSettings requires d.configLock, so that no change is lost.
+func (d *Downloader) replaceSettings(next *base.DownloaderStoreConfig) {
+	d.settingsLock.Lock()
+	defer d.settingsLock.Unlock()
+	d.cfg.DownloaderStoreConfig = next
+}
+
 func (d *Downloader) GetConfig() (*base.DownloaderStoreConfig, error) {
-	d.configLock.RLock()
-	defer d.configLock.RUnlock()
-	return util.DeepClone(d.cfg.DownloaderStoreConfig), nil
+	return util.DeepClone(d.settings()), nil // changed in this fork: does not wait for the disk
 }
 
 // IsFirstLoad reports whether Setup created the config instead of loading it
@@ -2068,7 +2092,7 @@ func (d *Downloader) PutConfig(v *base.DownloaderStoreConfig) error {
 		d.configLock.Unlock()
 		return err
 	}
-	d.cfg.DownloaderStoreConfig = next
+	d.replaceSettings(next)
 	d.configLock.Unlock()
 	if d.protocolJobs != nil {
 		for _, name := range changedProtocols {
@@ -2121,7 +2145,7 @@ func (d *Downloader) persistDefaultPath(defaultPath string) error {
 	if err := d.storage.Put(bucketConfig, "config", next); err != nil {
 		return err
 	}
-	d.cfg.DownloaderStoreConfig = next
+	d.replaceSettings(next)
 	return nil
 }
 

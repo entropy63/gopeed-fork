@@ -145,7 +145,7 @@ func (d *Downloader) newExtensionEngine() (*engine.Engine, *engineSession) {
 		TempDir:       d.cfg.TempDir,
 		TempFiles:     d.tempFiles,
 		HTTPUserAgent: &userAgent,
-		ProxyConfig:   d.cfg.Proxy,
+		ProxyConfig:   d.settings().Proxy,
 		StreamConfig:  engineCfg,
 	})
 	session.SetEngine(e)

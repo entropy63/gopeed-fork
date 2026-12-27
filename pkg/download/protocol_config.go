@@ -145,7 +145,10 @@ func (d *Downloader) updateProtocolState(name string, change func(config, state 
 	if err = d.storage.Put(bucketConfig, "config", next); err != nil {
 		return err
 	}
-	d.cfg.DownloaderStoreConfig.ProtocolConfig = next.ProtocolConfig
+	// Not next itself, which has lost FirstLoad, and not in place: see settings.
+	changed := *d.cfg.DownloaderStoreConfig
+	changed.ProtocolConfig = next.ProtocolConfig
+	d.replaceSettings(&changed)
 	return nil
 }
 
