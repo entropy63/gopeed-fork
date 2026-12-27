@@ -4,6 +4,7 @@ package util
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ func LeavesFolder(name string) bool {
 		return true
 	}
 	named := false
-	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '/' || r == '\\' }) {
+	for _, part := range strings.FieldsFunc(name, isSlash) {
 		if part == "." {
 			continue
 		}
@@ -38,6 +39,15 @@ func IsWindowsDevice(name string) bool {
 	stem, _, _ := strings.Cut(name, ".")
 	return windowsDeviceName.MatchString(strings.TrimRight(stem, " "))
 }
+
+// WindowsMisreads reports whether Windows would not make an ordinary file of this name: it
+// opens a device, or takes what follows a colon for a hidden part of another file.
+func WindowsMisreads(name string) bool {
+	return strings.ContainsRune(name, ':') ||
+		slices.ContainsFunc(strings.FieldsFunc(name, isSlash), IsWindowsDevice)
+}
+
+func isSlash(r rune) bool { return r == '/' || r == '\\' }
 
 // notSpecial changes a name that is the folder itself, its parent or a Windows device.
 func notSpecial(name string) string {

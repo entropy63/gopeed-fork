@@ -59,3 +59,22 @@ func TestDoorSafeFilenameIsAlwaysAnEntryOfItsFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestDoorWindowsMisreads(t *testing.T) {
+	for name, want := range map[string]bool{
+		"":                  false,
+		"film.mkv":          false,
+		"فيلم – 日本.mkv":     false,
+		"console.txt":       false,
+		"film.mkv:evil.exe": true,
+		"C:":                true,
+		"nul":               true,
+		"Aux.txt":           true,
+		`folder\com1`:       true,
+		"folder/lpt1.txt":   true,
+	} {
+		if got := WindowsMisreads(name); got != want {
+			t.Errorf("WindowsMisreads(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

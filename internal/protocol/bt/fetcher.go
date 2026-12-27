@@ -844,13 +844,16 @@ func (f *Fetcher) addTorrent(req *base.Request) (err error) {
 		metaInfo, err = metainfo.Load(reader)
 		// Hotfix for https://github.com/anacrolix/torrent/issues/992, ignore "expected EOF" error
 		// TODO remove this after the issue is fixed
-		if err != nil && !strings.Contains(err.Error(), "expected EOF") {
-			return err
+		// Changed in this fork: a torrent that is cut off says "unexpected EOF" and there is
+		// nothing to go on with. Only what comes after a whole torrent is let through.
+		if metaInfo == nil || (err != nil && (!strings.Contains(err.Error(), "expected EOF") ||
+			strings.Contains(err.Error(), "unexpected EOF"))) {
+			return fmt.Errorf("%w: %w", fetcher.ErrDamagedTorrent, err)
 		}
 
 		info, er := metaInfo.UnmarshalInfo()
 		if er != nil {
-			return er
+			return fmt.Errorf("%w: %w", fetcher.ErrDamagedTorrent, er)
 		}
 
 		if info.Private != nil && *info.Private {
@@ -858,7 +861,7 @@ func (f *Fetcher) addTorrent(req *base.Request) (err error) {
 		}
 		spec, err = torrent.TorrentSpecFromMetaInfoErr(metaInfo)
 		if err != nil {
-			return
+			return fmt.Errorf("%w: %w", fetcher.ErrDamagedTorrent, err)
 		}
 	}
 	// Do not add external tracker to a private torrent.
@@ -920,15 +923,26 @@ func (f *Fetcher) addTorrent(req *base.Request) (err error) {
 // checkTorrentNames looks at the names as they are in the torrent. Joining them would
 // already have resolved a ".." that leaves the folder of the torrent.
 func checkTorrentNames(t *torrent.Torrent) error {
+	check := func(name string) error {
+		if util.LeavesFolder(name) {
+			return fetcher.ErrUnsafeName
+		}
+		if runtime.GOOS == "windows" && util.WindowsMisreads(name) {
+			return fetcher.ErrWindowsName
+		}
+		return nil
+	}
 	info := t.Info()
-	if name := info.BestName(); name != metainfo.NoName && util.LeavesFolder(name) {
-		return fetcher.ErrUnsafeName
+	if name := info.BestName(); name != metainfo.NoName {
+		if err := check(name); err != nil {
+			return err
+		}
 	}
 	for _, file := range t.Files() {
 		fileInfo := file.FileInfo()
 		for _, part := range fileInfo.BestPath() {
-			if util.LeavesFolder(part) {
-				return fetcher.ErrUnsafeName
+			if err := check(part); err != nil {
+				return err
 			}
 		}
 	}

@@ -39,6 +39,7 @@ const (
 	FailNoAccess      FailCode = "no-access"
 	FailMissing       FailCode = "missing"
 	FailUnsafeName    FailCode = "unsafe-name"
+	FailBadName       FailCode = "bad-name" // Windows cannot store a file that is called so
 	FailAlreadyThere  FailCode = "already-there"
 	FailUnsupported   FailCode = "unsupported"
 	FailNeedsPassword FailCode = "needs-password"
@@ -49,6 +50,9 @@ const (
 	FailBusy          FailCode = "busy"
 	FailUnknown       FailCode = "unknown"
 )
+
+// errStartBroken stands for a panic while a download was starting.
+var errStartBroken = errors.New("starting the download failed")
 
 // httpStatusText finds the answer of a server in errors that kept only its text.
 var httpStatusText = regexp.MustCompile(`(?:status=|code:|unexpected status )(\d{3})\b`)
@@ -63,6 +67,12 @@ func CodeOf(err error) FailCode {
 	}
 	if errors.Is(err, fetcher.ErrUnsafeName) {
 		return FailUnsafeName
+	}
+	if errors.Is(err, fetcher.ErrWindowsName) {
+		return FailBadName
+	}
+	if errors.Is(err, fetcher.ErrDamagedTorrent) {
+		return FailDamaged
 	}
 	var request *enginehttp.RequestError
 	if errors.As(err, &request) {
@@ -140,12 +150,16 @@ func codeOfDisk(err error) FailCode {
 	const (
 		errorHandleDiskFull = syscall.Errno(39)
 		errorDiskFull       = syscall.Errno(112)
+		errorInvalidName    = syscall.Errno(123)
 	)
 	if errors.Is(err, syscall.ENOSPC) {
 		return FailDiskFull
 	}
 	if runtime.GOOS == "windows" && (errors.Is(err, errorDiskFull) || errors.Is(err, errorHandleDiskFull)) {
 		return FailDiskFull
+	}
+	if runtime.GOOS == "windows" && errors.Is(err, errorInvalidName) {
+		return FailBadName
 	}
 	// Only when it came from a file: a refused connection is a permission error too.
 	var path *fs.PathError

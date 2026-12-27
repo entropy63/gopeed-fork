@@ -8,8 +8,14 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/util"
 )
 
-// ErrUnsafeName is the answer to a name from outside that leads out of its folder.
-var ErrUnsafeName = errors.New("a name in this download leads out of its folder")
+var (
+	// ErrUnsafeName is the answer to a name from outside that leads out of its folder.
+	ErrUnsafeName = errors.New("a name in this download leads out of its folder")
+	// ErrWindowsName is the answer to a name that means something else than a file to Windows.
+	ErrWindowsName = errors.New("Windows cannot store a file with a name that is in this torrent")
+	// ErrDamagedTorrent is the answer to a torrent file that cannot be read.
+	ErrDamagedTorrent = errors.New("the torrent file is damaged")
+)
 
 // CheckNames refuses a download with a name that would put or remove something outside
 // the folder the download belongs in.

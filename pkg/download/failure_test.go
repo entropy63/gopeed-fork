@@ -50,6 +50,8 @@ func TestDoorFailureCodes(t *testing.T) {
 		{errors.New("live streams are not supported yet"), FailUnsupported},
 		{errors.New("torrent is already active"), FailAlreadyThere},
 		{fetcher.ErrUnsafeName, FailUnsafeName},
+		{fetcher.ErrWindowsName, FailBadName},
+		{fmt.Errorf("%w: %w", fetcher.ErrDamagedTorrent, io.ErrUnexpectedEOF), FailDamaged},
 		{syscall.ENOSPC, FailDiskFull},
 		{&fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}, FailNoAccess},
 		{&fs.PathError{Op: "open", Path: "x", Err: fs.ErrNotExist}, FailMissing},
