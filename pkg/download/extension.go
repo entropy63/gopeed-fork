@@ -827,7 +827,7 @@ func newExtensionTask(task *Task) *ExtensionTask {
 		Task: view,
 		Meta: &ExtensionTaskMeta{
 			FetcherMeta: view.Meta,
-			Req:         &ExtensionTaskRequest{Request: view.Meta.Req, task: view},
+			Req:         &ExtensionTaskRequest{Request: view.Meta.Req, task: view, lock: task.statusLock},
 		},
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/GopeedLab/gopeed/pkg/base"
 	btProtocol "github.com/GopeedLab/gopeed/pkg/protocol/bt"
@@ -18,32 +19,43 @@ import (
 type ExtensionTaskRequest struct {
 	*base.Request
 	task *Task
+	lock *sync.Mutex // the statusLock of the task behind the view (added in this fork)
+}
+
+// change changes the request while nobody lists the tasks. It must not run any code of the
+// extension, which could ask for another change. Added in this fork.
+func (r *ExtensionTaskRequest) change(do func()) {
+	if r.lock != nil {
+		r.lock.Lock()
+		defer r.lock.Unlock()
+	}
+	do()
 }
 
 // SetUrl replaces the task request URL.
-func (r *ExtensionTaskRequest) SetUrl(url string) { r.task.Meta.Req.URL = url }
+func (r *ExtensionTaskRequest) SetUrl(url string) {
+	r.change(func() { r.task.Meta.Req.URL = url })
+}
 
 // SetLabels replaces all labels on the request.
 func (r *ExtensionTaskRequest) SetLabels(labels map[string]string) {
-	r.Labels = labels
+	r.change(func() { r.Labels = labels })
 }
 
 // PutLabel sets a label on the request.
 func (r *ExtensionTaskRequest) PutLabel(key, value string) {
-	if r.Labels == nil {
-		r.Labels = make(map[string]string)
-	}
-	r.Labels[key] = value
+	r.change(func() { r.Request.PutLabel(key, value) })
 }
 
 // DelLabel deletes a label from the request.
 func (r *ExtensionTaskRequest) DelLabel(key string) {
-	delete(r.Labels, key)
+	r.change(func() { r.Request.DelLabel(key) })
 }
 
 // mutateTaskExtra converts into an independent protocol value before mutation.
 // Other protocols are a no-op. Failed conversion or mutation must not change the live request.
-func mutateTaskExtra[E any](task *Task, protocol string, mutate func(*E) error) error {
+func mutateTaskExtra[E any](r *ExtensionTaskRequest, protocol string, mutate func(*E) error) error {
+	task := r.task
 	if task.Protocol != protocol {
 		return nil
 	}
@@ -57,16 +69,16 @@ func mutateTaskExtra[E any](task *Task, protocol string, mutate func(*E) error) 
 	if err := mutate(&extra); err != nil {
 		return err
 	}
-	task.Meta.Req.Extra = &extra
+	r.change(func() { task.Meta.Req.Extra = &extra })
 	return nil
 }
 
 func (t *ExtensionTaskRequest) SetMethod(method string) error {
-	return mutateTaskExtra(t.task, "http", func(extra *httpProtocol.ReqExtra) error { extra.Method = method; return nil })
+	return mutateTaskExtra(t, "http", func(extra *httpProtocol.ReqExtra) error { extra.Method = method; return nil })
 }
 
 func (t *ExtensionTaskRequest) SetBody(body string) error {
-	return mutateTaskExtra(t.task, "http", func(extra *httpProtocol.ReqExtra) error { extra.Body = body; return nil })
+	return mutateTaskExtra(t, "http", func(extra *httpProtocol.ReqExtra) error { extra.Body = body; return nil })
 }
 
 // decodeHeaders omits undefined properties and rejects non-string values.
@@ -102,7 +114,7 @@ func decodeHeaders(value *goja.Object) (map[string]string, error) {
 }
 
 func (t *ExtensionTaskRequest) SetHeaders(headers *goja.Object) error {
-	return mutateTaskExtra(t.task, "http", func(extra *httpProtocol.ReqExtra) error {
+	return mutateTaskExtra(t, "http", func(extra *httpProtocol.ReqExtra) error {
 		values, err := decodeHeaders(headers)
 		if err != nil {
 			return err
@@ -113,7 +125,7 @@ func (t *ExtensionTaskRequest) SetHeaders(headers *goja.Object) error {
 }
 
 func (t *ExtensionTaskRequest) PutHeader(name, value string) error {
-	return mutateTaskExtra(t.task, "http", func(extra *httpProtocol.ReqExtra) error {
+	return mutateTaskExtra(t, "http", func(extra *httpProtocol.ReqExtra) error {
 		if extra.Header == nil {
 			extra.Header = make(map[string]string)
 		}
@@ -124,7 +136,7 @@ func (t *ExtensionTaskRequest) PutHeader(name, value string) error {
 }
 
 func (t *ExtensionTaskRequest) DelHeader(name string) error {
-	return mutateTaskExtra(t.task, "http", func(extra *httpProtocol.ReqExtra) error { deleteHeader(extra.Header, name); return nil })
+	return mutateTaskExtra(t, "http", func(extra *httpProtocol.ReqExtra) error { deleteHeader(extra.Header, name); return nil })
 }
 
 func deleteHeader(headers map[string]string, name string) {
@@ -136,5 +148,5 @@ func deleteHeader(headers map[string]string, name string) {
 }
 
 func (t *ExtensionTaskRequest) SetTrackers(trackers []string) error {
-	return mutateTaskExtra(t.task, "bt", func(extra *btProtocol.ReqExtra) error { extra.Trackers = append([]string{}, trackers...); return nil })
+	return mutateTaskExtra(t, "bt", func(extra *btProtocol.ReqExtra) error { extra.Trackers = append([]string{}, trackers...); return nil })
 }

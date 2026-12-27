@@ -128,7 +128,9 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 		f.storage = nil
 		f.torrentReady.Store(false)
 	}
-	f.meta.Req = req
+	if f.meta.Req != req { // changed in this fork: usually it is the same one, which others may be reading
+		f.meta.Req = req
+	}
 	if err := f.addTorrent(req); err != nil {
 		return err
 	}
@@ -1103,6 +1105,15 @@ func (f *Fetcher) WaitUpload() (err error) {
 	<-f.uploadDoneCh
 	return nil
 }
+
+// TypeRequest and TypeOptions are for fetcher.MetaTyper. Added in this fork.
+func (f *Fetcher) TypeRequest() {
+	if f.meta.Req != nil {
+		_ = base.ParseReqExtra[bt.ReqExtra](f.meta.Req)
+	}
+}
+
+func (f *Fetcher) TypeOptions() {}
 
 func (f *Fetcher) addTorrent(req *base.Request) (err error) {
 	f.ctl.GetConfig(&f.config)

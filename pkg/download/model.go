@@ -186,7 +186,18 @@ func (t *Task) Name() string {
 	return t.Meta.Res.Files[0].Name
 }
 
+// MarshalJSON waits for whoever is changing the task (changed in this fork): the list of tasks is
+// written out while they start and run.
 func (t *Task) MarshalJSON() ([]byte, error) {
+	if t.statusLock != nil {
+		t.statusLock.Lock()
+		defer t.statusLock.Unlock()
+	}
+	return t.marshal()
+}
+
+// marshal is for callers that hold the statusLock of the task, or are the only ones who know it.
+func (t *Task) marshal() ([]byte, error) {
 	type rawTaskType Task
 	jsonTask := struct {
 		*rawTaskType
@@ -214,8 +225,13 @@ func (t *Task) updateStatus(status base.Status) {
 	}
 }
 
+// clone is for the same callers as marshal.
 func (t *Task) clone() *Task {
-	return util.DeepClone(t)
+	var cloned Task
+	if data, err := t.marshal(); err == nil {
+		json.Unmarshal(data, &cloned)
+	}
+	return &cloned
 }
 
 // snapshot is a clone of a task that others may be changing. Added in this fork.

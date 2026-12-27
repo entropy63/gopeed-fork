@@ -144,6 +144,10 @@ type Downloader struct {
 	// for as long as a server takes to answer. For the same reason d.configLock, which is
 	// held over the disk, is not taken with d.lock held; settings() does not need it.
 	//
+	// task.statusLock is also held while the metadata of a task is changed or written out, as
+	// the list of tasks is. What a protocol itself finds out, such as the size or the files, it
+	// still writes under its own lock only: a list can show an old number for a moment.
+	//
 	// One thing goes against the order: an extension's onError may continue the task, which
 	// takes d.lock with task.lock held. That cannot lock up, because of the rule above.
 	//
@@ -343,6 +347,7 @@ func (d *Downloader) Setup() error {
 					d.Logger.Error().Err(err).Msgf("task upload restore fetcher failed, task id: %s", task.ID)
 					return
 				}
+				typeRequest(task)
 				if uploader, ok := task.fetcher.(fetcher.Uploader); ok {
 					if err := uploader.Upload(); err != nil {
 						d.Logger.Error().Err(err).Msgf("task upload failed, task id: %s", task.ID)
@@ -1143,12 +1148,14 @@ func (d *Downloader) Patch(id string, req *base.Request, opts *base.Options) err
 		}
 
 		// Call the fetcher's Patch method
-		if err := task.fetcher.Patch(req, httpSizeOptions(opts, task.Protocol)); err != nil {
+		if err := patchTask(task, req, httpSizeOptions(opts, task.Protocol)); err != nil {
 			return err
 		}
 
 		// Update task meta from fetcher and transfer any live Blob lease.
+		task.statusLock.Lock() // added in this fork: others may be reading it
 		task.Meta = task.fetcher.Meta()
+		task.statusLock.Unlock()
 		if err := d.syncBlobTaskLease(task); err != nil {
 			return err
 		}
@@ -1162,6 +1169,30 @@ func (d *Downloader) Patch(id string, req *base.Request, opts *base.Options) err
 	d.emit(EventKeyProgress, task)
 
 	return nil
+}
+
+// patchTask changes the metadata while nobody else reads it. The caller holds task.lock. Added in
+// this fork.
+func patchTask(task *Task, req *base.Request, opts *base.Options) error {
+	task.statusLock.Lock()
+	defer task.statusLock.Unlock()
+	return task.fetcher.Patch(req, opts)
+}
+
+// typeRequest is explained at fetcher.MetaTyper. The caller holds task.lock. Added in this fork.
+func typeRequest(task *Task) {
+	if typer, ok := task.fetcher.(fetcher.MetaTyper); ok {
+		task.statusLock.Lock()
+		defer task.statusLock.Unlock()
+		typer.TypeRequest()
+	}
+}
+
+// TaskMeta is a copy of the metadata of a task that others may be changing. Added in this fork.
+func (d *Downloader) TaskMeta(task *Task) *fetcher.FetcherMeta {
+	task.statusLock.Lock()
+	defer task.statusLock.Unlock()
+	return util.DeepClone(task.Meta)
 }
 
 func (d *Downloader) Pause(filter *TaskFilter) (err error) {
@@ -2425,7 +2456,7 @@ func (d *Downloader) handleOnErrorForFetcher(task *Task, err error, resetFetcher
 		// existing fetcher through its public API so protocol-owned redirect state
 		// is reset without teaching the HTTP fetcher about blob URLs.
 		if task.fetcher != nil {
-			if patchErr := task.fetcher.Patch(&base.Request{URL: newURL}, nil); patchErr != nil {
+			if patchErr := patchTask(task, &base.Request{URL: newURL}, nil); patchErr != nil {
 				d.Logger.Warn().Err(patchErr).Msgf("patch recovered task url failed, task id: %s", task.ID)
 			}
 		}
@@ -2477,11 +2508,13 @@ func (d *Downloader) resetTaskFetcher(task *Task) error {
 	f.Meta().Opts = opts
 	task.fetcherManager = fm
 	task.fetcher = f
+	task.statusLock.Lock() // added in this fork: others may be reading it
 	task.Meta = f.Meta()
 	if task.Progress != nil {
 		task.Progress.Downloaded = 0
 		task.Progress.Speed = 0
 	}
+	task.statusLock.Unlock()
 	task.statsLock.Lock()
 	task.statsLoaded = true
 	task.stats = nil
@@ -2837,6 +2870,7 @@ func (d *Downloader) doStart(task *Task) (err error) {
 			task.fetcher.Meta().Res = task.Meta.Res
 			task.fetcher.Meta().Opts = task.Meta.Opts
 		}
+		typeRequest(task) // added in this fork
 		if err := d.syncBlobTaskLease(task); err != nil {
 			return err
 		}
@@ -2893,6 +2927,9 @@ func (d *Downloader) doStart(task *Task) (err error) {
 		task.speedArr = nil
 		task.downloadSampledAt = time.Time{}
 		task.timer.Start()
+		if typer, ok := task.fetcher.(fetcher.MetaTyper); ok { // added in this fork
+			typer.TypeOptions()
+		}
 		task.statusLock.Unlock()
 		startErr := func() error { // changed in this fork: unlocks even if it breaks
 			defer task.lifetime.mu.Unlock()

@@ -450,10 +450,10 @@ func registerTools(server *mcp.Server, downloader *download.Downloader) {
 			return nil, nil, err
 		}
 		details := taskDetails{TaskSummary: summary}
-		if task.Meta != nil {
-			details.Req = task.Meta.Req
-			details.Res = task.Meta.Res
-			details.Opts = task.Meta.Opts
+		if meta := downloader.TaskMeta(task); meta != nil { // changed in this fork: a copy
+			details.Req = meta.Req
+			details.Res = meta.Res
+			details.Opts = meta.Opts
 		}
 		return nil, &getTaskOutput{Task: details}, nil
 	})

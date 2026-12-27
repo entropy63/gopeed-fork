@@ -73,7 +73,9 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 		return err
 	}
 
-	f.meta.Req = req
+	if f.meta.Req != req { // changed in this fork: usually it is the same one, which others may be reading
+		f.meta.Req = req
+	}
 
 	f.meta.Res = buildResource(link)
 	return nil

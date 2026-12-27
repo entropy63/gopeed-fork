@@ -172,10 +172,21 @@ func (f *Fetcher) Meta() *fetcher.FetcherMeta {
 	return f.meta
 }
 
+// TypeRequest and TypeOptions are for fetcher.MetaTyper. Added in this fork.
+func (f *Fetcher) TypeRequest() {
+	if f.meta.Req != nil {
+		_ = base.ParseReqExtra[ReqExtra](f.meta.Req)
+	}
+}
+
+func (f *Fetcher) TypeOptions() {}
+
 func (f *Fetcher) Resolve(req *base.Request) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.meta.Req = req
+	if f.meta.Req != req { // changed in this fork: usually it is the same one, which others may be reading
+		f.meta.Req = req
+	}
 
 	f.extra = &ReqExtra{}
 	if err = base.ParseReqExtra[ReqExtra](req); err != nil {

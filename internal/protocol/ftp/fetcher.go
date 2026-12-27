@@ -146,6 +146,17 @@ func (f *Fetcher) initOptions() error {
 	return nil
 }
 
+// TypeRequest and TypeOptions are for fetcher.MetaTyper. Added in this fork.
+func (f *Fetcher) TypeRequest() {
+	if f.meta.Req != nil {
+		_ = base.ParseReqExtra[pftp.ReqExtra](f.meta.Req)
+	}
+}
+
+func (f *Fetcher) TypeOptions() {
+	_ = f.initOptions()
+}
+
 func (f *Fetcher) extra() *pftp.OptsExtra {
 	if f.meta.Opts != nil {
 		if e, ok := f.meta.Opts.Extra.(*pftp.OptsExtra); ok && e != nil {
@@ -188,7 +199,9 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 	if err := base.ParseReqExtra[pftp.ReqExtra](req); err != nil {
 		return err
 	}
-	f.meta.Req = req
+	if f.meta.Req != req { // changed in this fork: usually it is the same one, which others may be reading
+		f.meta.Req = req
+	}
 	t, err := parseTarget(req.URL, f.tlsMode())
 	if err != nil {
 		return err

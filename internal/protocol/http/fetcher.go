@@ -26,6 +26,7 @@ import (
 	"github.com/GopeedLab/gopeed/internal/httpclient"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	fhttp "github.com/GopeedLab/gopeed/pkg/protocol/http"
+	"github.com/GopeedLab/gopeed/pkg/util"
 	"github.com/xiaoqidun/setft"
 )
 
@@ -472,7 +473,9 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 	if err := base.ParseReqExtra[fhttp.ReqExtra](req); err != nil {
 		return err
 	}
-	f.meta.Req = req
+	if f.meta.Req != req { // changed in this fork: usually it is the same one, which others may be reading
+		f.meta.Req = req
+	}
 
 	f.setState(stateResolving)
 
@@ -899,6 +902,17 @@ func (f *Fetcher) initOptions() error {
 	}
 
 	return nil
+}
+
+// TypeRequest and TypeOptions are for fetcher.MetaTyper. Added in this fork.
+func (f *Fetcher) TypeRequest() {
+	if f.meta.Req != nil {
+		_ = base.ParseReqExtra[fhttp.ReqExtra](f.meta.Req)
+	}
+}
+
+func (f *Fetcher) TypeOptions() {
+	_ = f.initOptions()
 }
 
 func (f *Fetcher) Start() error {
@@ -2518,52 +2532,51 @@ func (f *Fetcher) Patch(req *base.Request, opts *base.Options) error {
 		}
 		f.connMu.Unlock()
 	}
-	// Patch request info
+	// Patch request info. Changed in this fork: a changed copy takes the place of the request, and
+	// of what belongs to it, because the connections of a running download are reading the old one.
 	if req != nil {
-		if req.URL != "" {
-			f.meta.Req.URL = req.URL
-			// Clear redirect URL when URL is changed, so new requests use the new URL
-			f.updateRedirectURL("")
-		}
+		patched := *f.meta.Req
 		if req.Extra != nil {
 			if err := base.ParseReqExtra[fhttp.ReqExtra](req); err != nil {
 				return err
 			}
 			patchExtra := req.Extra.(*fhttp.ReqExtra)
 			// Merge Extra fields instead of replacing entirely
-			if f.meta.Req.Extra == nil {
-				f.meta.Req.Extra = &fhttp.ReqExtra{}
+			if err := base.ParseReqExtra[fhttp.ReqExtra](&patched); err != nil {
+				return err
 			}
-			existingExtra := f.meta.Req.Extra.(*fhttp.ReqExtra)
+			var extra fhttp.ReqExtra
+			if existing, ok := patched.Extra.(*fhttp.ReqExtra); ok {
+				extra = *existing
+			}
 			// Update Method only if non-empty
 			if patchExtra.Method != "" {
-				existingExtra.Method = patchExtra.Method
+				extra.Method = patchExtra.Method
 			}
 			// Update Body only if non-empty
 			if patchExtra.Body != "" {
-				existingExtra.Body = patchExtra.Body
+				extra.Body = patchExtra.Body
 			}
 			// Merge Headers: existing keys are overwritten, new keys are added
 			if patchExtra.Header != nil {
-				if existingExtra.Header == nil {
-					existingExtra.Header = make(map[string]string)
-				}
-				for k, v := range patchExtra.Header {
-					existingExtra.Header[k] = v
-				}
+				extra.Header = util.MergeMap(extra.Header, patchExtra.Header)
 			}
+			patched.Extra = &extra
 		}
 		// Merge Labels: existing keys are overwritten, new keys are added
 		if req.Labels != nil {
-			if f.meta.Req.Labels == nil {
-				f.meta.Req.Labels = make(map[string]string)
-			}
-			for k, v := range req.Labels {
-				f.meta.Req.Labels[k] = v
-			}
+			patched.Labels = util.MergeMap(patched.Labels, req.Labels)
 		}
 		if req.Proxy != nil {
-			f.meta.Req.Proxy = req.Proxy
+			patched.Proxy = req.Proxy
+		}
+		if req.URL != "" {
+			patched.URL = req.URL
+		}
+		f.meta.Req = &patched
+		if req.URL != "" {
+			// Clear redirect URL when URL is changed, so new requests use the new URL
+			f.updateRedirectURL("")
 		}
 	}
 

@@ -40,10 +40,7 @@ func (r *Request) SetLabels(labels map[string]string) {
 // Deprecated: In onResolve and onDone, assign request labels directly.
 // In onStart and onError, use task.meta.req.putLabel instead.
 func (r *Request) PutLabel(key, value string) {
-	if r.Labels == nil {
-		r.Labels = make(map[string]string)
-	}
-	r.Labels[key] = value
+	r.Labels = util.MergeMap(r.Labels, map[string]string{key: value}) // changed in this fork, see MergeMap
 }
 
 // DelLabel deletes a label from the request.
@@ -51,7 +48,12 @@ func (r *Request) PutLabel(key, value string) {
 // Deprecated: In onResolve and onDone, delete request labels directly.
 // In onStart and onError, use task.meta.req.delLabel instead.
 func (r *Request) DelLabel(key string) {
-	delete(r.Labels, key)
+	if _, ok := r.Labels[key]; !ok {
+		return
+	}
+	labels := util.MergeMap(r.Labels, nil) // changed in this fork, see MergeMap
+	delete(labels, key)
+	r.Labels = labels
 }
 
 func (r *Request) Validate() error {

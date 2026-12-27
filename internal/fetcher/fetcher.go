@@ -50,6 +50,19 @@ type DownloadCounter interface {
 	ReceivedBytes() int64
 }
 
+// MetaTyper is implemented by fetchers that read the extra part of a request, or of the options, in
+// a type of their own. It arrives as plain maps, and Resolve and Start convert it in place. Whoever
+// lists the tasks at that moment could take the old value for one of the new type, which can end the
+// whole program. So the downloader has it converted beforehand, while nobody reads the metadata.
+// What cannot be converted stays as it is, and Resolve or Start then says what is wrong with it.
+// Added in this fork.
+type MetaTyper interface {
+	// TypeRequest converts the extra part of the request, just before Resolve.
+	TypeRequest()
+	// TypeOptions converts the extra part of the options, just before Start.
+	TypeOptions()
+}
+
 // FetcherMeta defines the meta information of a fetcher.
 type FetcherMeta struct {
 	Req  *base.Request  `json:"req"`
