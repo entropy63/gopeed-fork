@@ -318,6 +318,9 @@ func (d *Downloader) triggerOnResolve(req *base.Request) (res *base.Resource, er
 				ctx.Res.Name = util.SafeFilename(ctx.Res.Name)
 				for _, file := range ctx.Res.Files {
 					file.Name = util.SafeFilename(file.Name)
+					if util.LeavesFolder(file.Path) { // added in this fork
+						file.Path = ""
+					}
 				}
 				ensureResourceRequestRawURLs(req, ctx.Res)
 				ctx.Res.CalcSize(nil)

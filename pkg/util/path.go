@@ -194,6 +194,7 @@ const (
 // 1. Replaces invalid path characters (platform-specific) with underscores
 // 2. Truncates filename to MaxFilenameLength bytes while preserving the file extension
 // The function handles UTF-8 multi-byte characters correctly by truncating at valid boundaries.
+// In this fork the result is never the folder itself, its parent or a Windows device.
 func SafeFilename(filename string) string {
 	if filename == "" {
 		return ""
@@ -203,6 +204,7 @@ func SafeFilename(filename string) string {
 	for _, char := range invalidPathChars {
 		filename = strings.ReplaceAll(filename, char, "_")
 	}
+	filename = notSpecial(filename) // added in this fork
 	
 	// Step 2: Truncate if needed
 	if len(filename) <= MaxFilenameLength {
@@ -234,7 +236,7 @@ func SafeFilename(filename string) string {
 	// Truncate the base name at a valid UTF-8 boundary
 	truncatedBase := truncateAtValidUTF8Boundary(filename, availableLength)
 	
-	return truncatedBase + ext
+	return notSpecial(truncatedBase + ext)
 }
 
 // ReplaceInvalidFilename replace invalid path characters

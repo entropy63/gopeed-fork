@@ -905,9 +905,34 @@ func (f *Fetcher) addTorrent(req *base.Request) (err error) {
 	case <-f.torrent.Closed():
 		return errors.New("torrent closed during resolution")
 	}
+	// Added in this fork: a torrent decides nothing outside its own folder.
+	if err := checkTorrentNames(f.torrent); err != nil {
+		f.safeDrop()
+		f.torrent = nil
+		f.storage = nil
+		return err
+	}
 	f.torrentReady.Store(true)
 
 	return
+}
+
+// checkTorrentNames looks at the names as they are in the torrent. Joining them would
+// already have resolved a ".." that leaves the folder of the torrent.
+func checkTorrentNames(t *torrent.Torrent) error {
+	info := t.Info()
+	if name := info.BestName(); name != metainfo.NoName && util.LeavesFolder(name) {
+		return fetcher.ErrUnsafeName
+	}
+	for _, file := range t.Files() {
+		fileInfo := file.FileInfo()
+		for _, part := range fileInfo.BestPath() {
+			if util.LeavesFolder(part) {
+				return fetcher.ErrUnsafeName
+			}
+		}
+	}
+	return nil
 }
 
 func (f *Fetcher) seedRadio() float64 {

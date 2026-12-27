@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/GopeedLab/gopeed/pkg/util"
 	"github.com/bodgit/sevenzip"
 	"github.com/mholt/archives"
 	"github.com/nwaples/rardecode/v2"
@@ -56,8 +57,6 @@ type unpackStage struct {
 	unchecked bool
 }
 
-var windowsDeviceName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$`)
-
 // safeRelative turns a name from an archive into a path that stays inside the folder.
 func safeRelative(name string) (string, bool) {
 	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) {
@@ -82,8 +81,7 @@ func safeRelative(name string) (string, bool) {
 			}
 			return r
 		}, clean)
-		stem, _, _ := strings.Cut(clean, ".")
-		if windowsDeviceName.MatchString(strings.TrimRight(stem, " ")) {
+		if util.IsWindowsDevice(clean) {
 			clean = "_" + clean
 		}
 		parts = append(parts, clean)

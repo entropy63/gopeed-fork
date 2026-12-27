@@ -1727,7 +1727,8 @@ func (d *Downloader) doDelete(task *Task, force bool) (err error) {
 		if err := d.storage.Delete(bucketSave, task.ID); err != nil {
 			return err
 		}
-		if force && task.Meta.Res != nil {
+		// Added in this fork: a name that leads out of its folder deletes nothing.
+		if force && task.Meta.Res != nil && task.Meta.CheckNames() == nil {
 			if task.Meta.Res.Name != "" {
 				if err := os.RemoveAll(task.Meta.FolderPath()); err != nil {
 					return err
@@ -2589,6 +2590,9 @@ func (d *Downloader) prepareTask(task *Task) error {
 			preparedMeta.Opts.Name = newName
 		}
 	}
+	if err := preparedMeta.CheckNames(); err != nil { // added in this fork
+		return err
+	}
 
 	preparedMeta.Res.CalcSize(preparedMeta.Opts.SelectFiles)
 
@@ -2705,6 +2709,8 @@ func (d *Downloader) doStart(task *Task) (err error) {
 		} else if _, err := d.initDownloadPathForTask(task.Meta.Opts.Path, task.group); err != nil {
 			// A prepared task keeps its directory, but the directory still has
 			// to pass the white list on every start.
+			return err
+		} else if err := task.Meta.CheckNames(); err != nil { // added in this fork
 			return err
 		}
 
