@@ -2796,24 +2796,24 @@ func (d *Downloader) prepareTask(task *Task) error {
 	return nil
 }
 
-// prepareOrStop prepares the task. If that fails, the fetcher stops what it fetches in advance: a
-// failed download would go on with that in the background, and hold its temporary file open, which
-// Windows then cannot remove. The next start begins from nothing. The caller holds task.lock.
-// Added in this fork.
-func (d *Downloader) prepareOrStop(task *Task) error {
-	prepared := false
-	defer func() { // also if preparing breaks: doStart goes on after that
-		if prepared || task.fetcher == nil {
+// orStop takes a step of starting the task. If that fails, the fetcher stops: a failed download
+// would go on in the background with what it fetches in advance, and hold its temporary file open,
+// which Windows then cannot remove. The next start begins from nothing. The caller holds task.lock,
+// but not statusLock or lifetime.mu. Added in this fork.
+func (d *Downloader) orStop(task *Task, step func() error) error {
+	succeeded := false
+	defer func() { // also if the step breaks: doStart goes on after that
+		if succeeded || task.fetcher == nil {
 			return
 		}
 		if err := task.fetcher.Pause(); err != nil {
 			d.Logger.Warn().Err(err).Msgf("stop the fetcher of a failed task failed, task id: %s", task.ID)
 		}
 	}()
-	if err := d.prepareTask(task); err != nil {
+	if err := step(); err != nil {
 		return err
 	}
-	prepared = true
+	succeeded = true
 	return nil
 }
 
@@ -2901,14 +2901,17 @@ func (d *Downloader) doStart(task *Task) (err error) {
 			// final name of the task. It runs for every task that has not
 			// been prepared yet, no matter whether the task waited in the
 			// queue, was paused or failed before.
-			if err := d.prepareOrStop(task); err != nil {
+			if err := d.orStop(task, func() error { return d.prepareTask(task) }); err != nil {
 				return err
 			}
-		} else if _, err := d.initDownloadPathForTask(task.Meta.Opts.Path, task.group); err != nil {
+		} else if err := d.orStop(task, func() error { // changed in this fork: stops, checks the names
 			// A prepared task keeps its directory, but the directory still has
 			// to pass the white list on every start.
-			return err
-		} else if err := task.Meta.CheckNames(); err != nil { // added in this fork
+			if _, err := d.initDownloadPathForTask(task.Meta.Opts.Path, task.group); err != nil {
+				return err
+			}
+			return task.Meta.CheckNames()
+		}); err != nil {
 			return err
 		}
 
@@ -2931,12 +2934,12 @@ func (d *Downloader) doStart(task *Task) (err error) {
 			typer.TypeOptions()
 		}
 		task.statusLock.Unlock()
-		startErr := func() error { // changed in this fork: unlocks even if it breaks
+		// Changed in this fork: unlocks even if it breaks, and stops if it fails.
+		if err := d.orStop(task, func() error {
 			defer task.lifetime.mu.Unlock()
 			return task.fetcher.Start()
-		}()
-		if startErr != nil {
-			return startErr
+		}); err != nil {
+			return err
 		}
 		started = true
 		startedFetcher = task.fetcher
@@ -2945,10 +2948,8 @@ func (d *Downloader) doStart(task *Task) (err error) {
 			// turn an already-started download into a failed task.
 			d.Logger.Warn().Err(err).Msgf("persist started task stats failed, task id: %s", task.ID)
 		}
-		if err := d.saveTask(task); err != nil {
-			return err
-		}
-		return nil
+		// Changed in this fork: stops, as nobody would watch a download that counts as failed.
+		return d.orStop(task, func() error { return d.saveTask(task) })
 	}
 	go func() {
 		// Added in this fork: what a stranger's link or torrent holds may fail this one

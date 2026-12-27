@@ -1,6 +1,7 @@
 package download
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -129,6 +130,66 @@ func TestDownloader_FailedPreparationStopsFetchingAhead(t *testing.T) {
 	waitTaskDone(t, done)
 	data, err := os.ReadFile(filepath.Join(downloadDir, "setup.data"))
 	if err != nil || string(data) != "0123456789" {
+		t.Fatalf("downloaded content = %q, %v", data, err)
+	}
+}
+
+// A download whose start fails stops what it fetches in advance, too. Added in this fork.
+func TestDownloader_FailedStartStopsFetchingAhead(t *testing.T) {
+	// The answer never ends, so that only stopping it removes the temporary file.
+	content := []byte("0123456789")
+	over := make(chan struct{})
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) > 1 {
+			http.ServeContent(w, r, "start.data", time.Time{}, bytes.NewReader(content))
+			return
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.Write(content[:4])
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-over:
+		}
+	}))
+	defer server.Close()
+	defer close(over)
+
+	tempDir, storageDir, downloadDir := t.TempDir(), t.TempDir(), t.TempDir()
+	downloader := NewDownloader(&DownloaderConfig{
+		Storage: NewBoltStorage(storageDir), StorageDir: storageDir, TempDir: tempDir,
+	})
+	if err := downloader.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	defer downloader.Close()
+	failed := watchTaskError(t, downloader)
+	// A file stands where the folder for the download has to be.
+	target := filepath.Join(downloadDir, "folder")
+	if err := os.WriteFile(target, []byte("in the way"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := downloader.CreateDirect(&base.Request{URL: server.URL + "/start.data"},
+		&base.Options{Path: target, SkipAutoCategorize: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskError(t, failed)
+	if left, err := filepath.Glob(filepath.Join(tempDir, "gopeed-prefetch-*")); err != nil || len(left) != 0 {
+		t.Fatalf("still there: %v, %v", left, err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	done := watchTaskDone(t, downloader)
+	if err := downloader.Continue(&TaskFilter{IDs: []string{id}}); err != nil {
+		t.Fatal(err)
+	}
+	waitTaskDone(t, done)
+	data, err := os.ReadFile(filepath.Join(target, "start.data"))
+	if err != nil || string(data) != string(content) {
 		t.Fatalf("downloaded content = %q, %v", data, err)
 	}
 }

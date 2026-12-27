@@ -52,6 +52,7 @@ func (c *DefaultFileController) Touch(name string, size int64) (file *os.File, e
 	if size > 0 {
 		err = os.Truncate(name, size)
 		if err != nil {
+			file.Close() // added in this fork
 			return nil, err
 		}
 	}
