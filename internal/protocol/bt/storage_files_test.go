@@ -3,16 +3,26 @@ package bt
 // Added in this fork of Gopeed (27 December 2026).
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
+	"fmt"
 	"io"
+	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/GopeedLab/gopeed/pkg/base"
 	g "github.com/anacrolix/generics"
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 )
@@ -30,8 +40,8 @@ func (r *slowReader) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// btFileStorage opens a torrent of one file, with pieces of 16 KB, that is in dir as ".part".
-func btFileStorage(t *testing.T, dir string, payload []byte) (store *deferredFileStorage, piece func(i int) storage.PieceImpl) {
+// btPartFile describes a torrent of one file, with pieces of 16 KB, and puts it in dir as ".part".
+func btPartFile(t *testing.T, dir string, payload []byte) (*metainfo.Info, [][]byte) {
 	t.Helper()
 	const pieceLength = 16 * 1024
 	info := metainfo.Info{Name: "payload.bin", Length: int64(len(payload)), PieceLength: pieceLength}
@@ -44,8 +54,15 @@ func btFileStorage(t *testing.T, dir string, payload []byte) (store *deferredFil
 	if err := os.WriteFile(filepath.Join(dir, "payload.bin.part"), payload, 0600); err != nil {
 		t.Fatal(err)
 	}
+	return &info, hashes
+}
+
+// btFileStorage opens the torrent of btPartFile. completion is nil in the program.
+func btFileStorage(t *testing.T, dir string, payload []byte, completion storage.PieceCompletion) (store *deferredFileStorage, piece func(i int) storage.PieceImpl) {
+	t.Helper()
+	info, hashes := btPartFile(t, dir, payload)
 	store = &deferredFileStorage{}
-	opened, err := store.OpenTorrent(context.Background(), &info, metainfo.Hash{1})
+	opened, err := store.OpenTorrent(context.Background(), info, metainfo.Hash{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +71,7 @@ func btFileStorage(t *testing.T, dir string, payload []byte) (store *deferredFil
 			t.Error(err)
 		}
 	})
-	if _, err := store.bind(storage.NewFileClientOpts{ClientBaseDir: dir}); err != nil {
+	if _, err := store.bind(storage.NewFileClientOpts{ClientBaseDir: dir, PieceCompletion: completion}); err != nil {
 		t.Fatal(err)
 	}
 	return store, func(i int) storage.PieceImpl {
@@ -67,7 +84,7 @@ func btFileStorage(t *testing.T, dir string, payload []byte) (store *deferredFil
 func TestBTFileIsRenamedWhileItIsRead(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "payload.bin")
-	_, piece := btFileStorage(t, dir, btPayload(32*1024, "rename"))
+	_, piece := btFileStorage(t, dir, btPayload(32*1024, "rename"), nil)
 	whileReading := func(change func() error) {
 		t.Helper()
 		reader := &slowReader{begun: make(chan struct{}), release: make(chan struct{})}
@@ -119,7 +136,7 @@ func TestBTFileIsRenamedWhileItIsRead(t *testing.T) {
 // Whoever closes a torrent may delete its files right after that.
 func TestBTCloseWaitsUntilFilesAreRead(t *testing.T) {
 	dir := t.TempDir()
-	store, piece := btFileStorage(t, dir, btPayload(32*1024, "close"))
+	store, piece := btFileStorage(t, dir, btPayload(32*1024, "close"), nil)
 	reader := &slowReader{begun: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(reader.release) })
 	defer release()
@@ -159,6 +176,216 @@ func TestBTCloseWaitsUntilFilesAreRead(t *testing.T) {
 	if _, err := reading.ReadAt(make([]byte, 1), 0); err == nil {
 		t.Fatal("a closed torrent can still be read")
 	}
+}
+
+// heldCompletion stops right after noting that piece 1 is complete, until it is released. Asked for
+// a whole file it answers like the library's own memory, which is inside.
+type heldCompletion struct {
+	storage.PieceCompletion
+	noted   chan struct{}
+	release chan struct{}
+}
+
+func newHeldCompletion() *heldCompletion {
+	return &heldCompletion{storage.NewMapPieceCompletion(), make(chan struct{}), make(chan struct{})}
+}
+
+func (c *heldCompletion) Set(piece metainfo.PieceKey, complete g.Option[bool]) error {
+	err := c.PieceCompletion.Set(piece, complete)
+	if piece.Index == 1 && complete.Ok && complete.Value {
+		close(c.noted)
+		<-c.release
+	}
+	return err
+}
+
+func (c *heldCompletion) GetRange(hash metainfo.Hash, begin, end int) iter.Seq[storage.Completion] {
+	return c.PieceCompletion.(storage.PieceCompletionGetRanger).GetRange(hash, begin, end)
+}
+
+// The library does not wait for a piece that is being marked complete when a torrent closes, and
+// its own memory of the pieces is empty then: it panics, which ended the whole program.
+func TestBTClosingWhileAPieceIsMarkedComplete(t *testing.T) {
+	payload := btPayload(32*1024, "mark")
+	// Returns what MarkComplete of the last piece broke with, if it did.
+	markWhileClosing := func(t *testing.T, held *heldCompletion, last storage.PieceImpl, closeStorage func() error) (broke any) {
+		t.Helper()
+		marked := make(chan any, 1)
+		go func() {
+			defer func() { marked <- recover() }()
+			// It may fail: a closed torrent gives no file its final name.
+			_ = last.MarkComplete()
+		}()
+		select {
+		case <-held.noted:
+		case broke = <-marked:
+			t.Fatalf("not marked complete: %v", broke)
+		case <-time.After(10 * time.Second):
+			t.Fatal("marking did not begin")
+		}
+		if err := closeStorage(); err != nil {
+			t.Fatal(err)
+		}
+		close(held.release)
+		select {
+		case broke = <-marked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("marking did not end")
+		}
+		return broke
+	}
+
+	// This is what lastingCompletion is for. If the library no longer breaks here, it can go.
+	t.Run("the library alone", func(t *testing.T) {
+		dir := t.TempDir()
+		info, _ := btPartFile(t, dir, payload)
+		held := newHeldCompletion()
+		files := storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: dir, DisableMmap: true, PieceCompletion: held})
+		opened, err := files.OpenTorrent(context.Background(), info, metainfo.Hash{1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := opened.Piece(info.Piece(0)).MarkComplete(); err != nil {
+			t.Fatal(err)
+		}
+		broke := markWhileClosing(t, held, opened.Piece(info.Piece(1)), func() error {
+			if err := opened.Close(); err != nil {
+				return err
+			}
+			return files.Close()
+		})
+		if broke == nil {
+			t.Fatal("the library does not break any more")
+		}
+		t.Logf("the library breaks with: %v", broke)
+	})
+
+	t.Run("this program", func(t *testing.T) {
+		dir := t.TempDir()
+		held := newHeldCompletion()
+		store, piece := btFileStorage(t, dir, payload, held)
+		if err := piece(0).MarkComplete(); err != nil {
+			t.Fatal(err)
+		}
+		if broke := markWhileClosing(t, held, piece(1), store.Close); broke != nil {
+			t.Fatalf("closing a torrent breaks the library: %v", broke)
+		}
+		name := filepath.Join(dir, "payload.bin")
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("a closed torrent has renamed its file: %v", err)
+		}
+		// Nothing is lost: the check at the next start gives the file its name.
+		_, piece = btFileStorage(t, dir, payload, nil)
+		for i := range 2 {
+			if err := piece(i).MarkComplete(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if data, err := os.ReadFile(name); err != nil || !bytes.Equal(data, payload) {
+			t.Fatalf("the file is not whole after the next start: %d bytes, %v", len(data), err)
+		}
+	})
+}
+
+// The same without holding anything, 200 times at another moment each.
+func TestBTClosingAtAnyMomentOfMarking(t *testing.T) {
+	const pieces = 8
+	payload := btPayload(pieces*16*1024, "moment")
+	parent := t.TempDir()
+	for round := range 200 {
+		dir := filepath.Join(parent, strconv.Itoa(round))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		store, piece := btFileStorage(t, dir, payload, nil)
+		// The library checks two pieces of a torrent at a time.
+		var begun atomic.Int32
+		var marking sync.WaitGroup
+		for first := range 2 {
+			marking.Add(1)
+			go func() {
+				defer marking.Done()
+				for i := first; i < pieces; i += 2 {
+					last := piece(i)
+					begun.Add(1)
+					_ = last.MarkComplete() // fails once the torrent is closed
+				}
+			}()
+		}
+		for begun.Load() <= int32(round%pieces) {
+			runtime.Gosched()
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		marking.Wait()
+		// The file has one of its names, never none and never both.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || strings.TrimSuffix(entries[0].Name(), ".part") != "payload.bin" {
+			t.Fatalf("round %d leaves %v", round, entries)
+		}
+	}
+}
+
+// Start, close at some moment, restart, close while the files are checked, restart, finish: over and
+// over, with small files and a real peer. What breaks in the library ends the whole test program.
+func TestBTStartCloseRestartManyTimes(t *testing.T) {
+	files := make(map[string][]byte)
+	for i := range 12 {
+		name := fmt.Sprintf("%02d.bin", i)
+		files[name] = btPayload((10+3*i)*1024, name)
+	}
+	fixture := newBTFixture(t, files, 0)
+	parent := t.TempDir()
+	begun, rounds := time.Now(), 0
+	for ; rounds < 100 && time.Since(begun) < 45*time.Second; rounds++ {
+		dir := filepath.Join(parent, strconv.Itoa(rounds))
+		f := btDownloadFetcher(t, nil)
+		btResolve(t, f, fixture.TorrentFile)
+		f.Meta().Opts = &base.Options{Path: dir}
+		btStart(t, f)
+		f.torrent.AddPeers([]torrent.PeerInfo{{Addr: fixture.Seeder.ListenAddrs()[0]}})
+		time.Sleep(time.Duration(rounds%25) * time.Millisecond)
+		checkpoint := btStore(t, f)
+		if rounds%2 == 0 {
+			// As when the program quits: only the client is closed.
+			if err := closeClient(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		btCloseForRestart(t, f)
+
+		checking := btRestore(t, checkpoint)
+		started := make(chan struct{})
+		go func() {
+			defer close(started)
+			_ = checking.Start() // fails if it is closed before the end of the check
+		}()
+		time.Sleep(time.Duration(rounds%10) * time.Millisecond)
+		btCloseForRestart(t, checking)
+		<-started
+
+		last := btRestore(t, checkpoint)
+		btStart(t, last)
+		btEventually(t, "the download to finish", func() bool {
+			last.torrent.AddPeers([]torrent.PeerInfo{{Addr: fixture.Seeder.ListenAddrs()[0]}})
+			return last.isDone()
+		})
+		btCloseForRestart(t, last)
+		fixture.AssertFiles(t, dir)
+		if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".part") {
+				t.Errorf("round %d leaves %s", rounds, filepath.Base(path))
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("%d rounds in %v", rounds, time.Since(begun).Round(time.Millisecond))
 }
 
 // A virus scanner can have a file open that the download is about to remove.

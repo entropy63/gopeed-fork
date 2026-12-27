@@ -46,7 +46,12 @@ func btPeerConfig(t *testing.T, files storage.ClientImplCloser) *torrent.ClientC
 func btPeer(t *testing.T, mi *metainfo.MetaInfo, addr torrent.PeerRemoteAddr) (download *torrent.Torrent, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	files := storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: dir, DisableMmap: true})
+	files := storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir: dir,
+		DisableMmap:   true,
+		// A test can end while this client is still marking a piece complete.
+		PieceCompletion: lastingCompletion{storage.NewMapPieceCompletion()},
+	})
 	t.Cleanup(func() { files.Close() })
 	peer, err := torrent.NewClient(btPeerConfig(t, files))
 	if err != nil {

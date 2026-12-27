@@ -35,7 +35,8 @@ changes here are under the same licence.
 - A name in a torrent, a file or an extension can no longer lead out of the download's folder, and on Windows
   a torrent with a name that means a device or a hidden part of a file is refused.
 - A damaged torrent, or anything else that breaks while a download starts, fails that download only and no
-  longer ends the program. Continuing a download does not wait for another one that is still connecting.
+  longer ends the program. Nor does deleting a torrent, or quitting, while one of its pieces is being checked.
+  Continuing a download does not wait for another one that is still connecting.
 
 ## Beside an official Gopeed
 

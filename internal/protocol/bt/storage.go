@@ -89,6 +89,7 @@ func (s *deferredFileStorage) bind(opts storage.NewFileClientOpts) ([]bool, erro
 	if opts.PieceCompletion == nil {
 		opts.PieceCompletion = storage.NewMapPieceCompletion()
 	}
+	opts.PieceCompletion = lastingCompletion{opts.PieceCompletion}
 	s.completion = opts.PieceCompletion
 	owner := storage.NewFileOpts(opts)
 	t, err := owner.OpenTorrent(s.ctx, s.info, s.hash)
@@ -143,6 +144,27 @@ func (s *deferredFileStorage) alone(change func() error) error {
 		return change()
 	})
 }
+
+// lastingCompletion knows which pieces are complete, also after the storage has been closed.
+//
+// Closing a torrent waits until no piece is being read, but not until the result of a check has
+// been written down. So the library can be in the middle of MarkComplete when the storage closes,
+// and it then asks for all pieces of the file. The library's own memory is emptied by Close and
+// answers for fewer pieces than it was asked for. The library takes that for a mistake in itself
+// and panics, in a goroutine of its own, which ends the whole program.
+//
+// Here Close leaves everything as it is, and the memory goes with the torrent. GetRange of the
+// memory inside is hidden on purpose: without it the library asks for one piece after the other,
+// so it always gets as many answers as it wants. Added in this fork.
+type lastingCompletion struct {
+	storage.PieceCompletion
+}
+
+func (lastingCompletion) Close() error { return nil }
+
+// Persistent has to be there: a memory that does not say so counts as kept on the disk, and then
+// the files are flushed after every piece.
+func (lastingCompletion) Persistent() bool { return false }
 
 // filePiece is a piece in the files on the disk. The library renames a file when its last piece
 // is complete, and back when a piece turns out to be damaged. Windows refuses that while the
