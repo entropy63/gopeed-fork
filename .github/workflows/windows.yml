@@ -22,12 +22,17 @@ on:
         required: false
         type: boolean
         default: false
+      race_tests:
+        description: "Also run all tests of the engine and the protocols with the race detector (up to 45 minutes more)."
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       # Some Flutter plugins come from git and have paths longer than Windows allows by default.
       - run: git config --global core.longpaths true
@@ -85,7 +90,7 @@ jobs:
         if: ${{ !cancelled() && inputs.only_door }}
         shell: bash
         run: |
-          for file in $(grep -rl "27 December 2026" --include=*.go pkg internal); do
+          for file in $(grep -rlE "27 December 2026|in this fork" --include=*.go pkg internal); do
             git show "HEAD:$file" | gofmt -d || true
           done
       - name: Build
@@ -133,6 +138,21 @@ jobs:
         timeout-minutes: 12
         shell: pwsh
         run: go test -tags nosqlite -timeout 10m -v ./internal/protocol/bt/
+      - name: All engine and protocol tests with the race detector
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && inputs.race_tests }}
+        timeout-minutes: 45
+        shell: pwsh
+        run: |
+          # It needs a C compiler, which this machine has at the time of writing.
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            Write-Host "::error::No C compiler, so the race detector cannot run."
+            exit 1
+          }
+          $env:CGO_ENABLED = "1"
+          # Two packages at once, because many tests watch the time. The test left out measures the
+          # memory that a torrent of 1 GB takes, which means nothing here.
+          go test -race -tags nosqlite -p 2 -timeout 30m -skip '^TestBTLargeTorrentStaysOutOfMemory$' ./pkg/door/ ./pkg/download/ ./pkg/api/ ./pkg/rest/ ./internal/protocol/...
+          exit $LASTEXITCODE
       - name: App tests
         if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
         shell: pwsh
