@@ -5,6 +5,7 @@ package download
 // Added in this fork of Gopeed (25 December 2026).
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,5 +42,52 @@ func TestRecycleKeepsTheFile(t *testing.T) {
 	})
 	if !found {
 		t.Fatalf("not found in %s: it was deleted for good", bin)
+	}
+}
+
+// A torrent's folder has to arrive in the bin whole.
+func TestDoorRealBinKeepsAFolder(t *testing.T) {
+	mark := "gopeed fork folder test " + time.Now().String()
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "مسلسل")
+	writeFiles(t, folder, "a.txt", "sub/b.txt")
+	if err := os.WriteFile(filepath.Join(folder, "sub", "mark.txt"), []byte(mark), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := newUnpackTestDownloader(t)
+	torrentTask(d, "bt", dir, "مسلسل", nil, "a.txt", "sub/b.txt", "sub/mark.txt")
+	removed, err := d.RemoveWithFiles("bt", true)
+	if err != nil || *removed != (Removed{Binned: 3}) {
+		t.Fatalf("%+v, %v", removed, err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("still there: %v", err)
+	}
+	found := ""
+	filepath.WalkDir(filepath.VolumeName(dir)+`\$Recycle.Bin`, func(p string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "mark.txt" {
+			return nil
+		}
+		if data, err := os.ReadFile(p); err == nil && string(data) == mark {
+			found = filepath.Dir(filepath.Dir(p))
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatal("not found in the bin: it was deleted for good")
+	}
+	os.RemoveAll(found)
+}
+
+func TestDoorBinRefusesWhatItWouldNotKeep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x")
+	if err := platformBinTakes(path, 1); err != nil {
+		t.Fatalf("one byte: %v", err)
+	}
+	if err := platformBinTakes(path, 1<<60); !errors.Is(err, errBinSmall) {
+		t.Fatalf("far too much: %v", err)
+	}
+	if err := platformBinTakes(`\\127.0.0.1\share\x`, 1); !errors.Is(err, errNoBin) {
+		t.Fatalf("a network drive: %v", err)
 	}
 }

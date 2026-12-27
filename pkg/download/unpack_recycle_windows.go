@@ -7,10 +7,13 @@ package download
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var procFileOperation = windows.NewLazySystemDLL("shell32.dll").NewProc("SHFileOperationW")
@@ -27,7 +30,70 @@ type fileOperation struct {
 	progressTitle *uint16
 }
 
-// platformRecycle moves one file to the Recycle Bin, and leaves it where it is if it cannot.
+// platformBinTakes says why the Recycle Bin of the drive that path is on would not keep this
+// many bytes. Windows would offer to delete them for good instead.
+func platformBinTakes(path string, size int64) error {
+	root := filepath.VolumeName(path) + `\`
+	rootName, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return err
+	}
+	// Network and removable drives have no Recycle Bin: Windows would delete for good there.
+	if windows.GetDriveType(rootName) != windows.DRIVE_FIXED {
+		return errNoBin
+	}
+	const policies = `Software\Microsoft\Windows\CurrentVersion\Policies\Explorer`
+	for _, hive := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+		if off, ok := registryNumber(hive, policies, "NoRecycleFiles"); ok && off != 0 {
+			return errNoBin
+		}
+	}
+	// The settings of the bin are kept by the drive's own name, \\?\Volume{...}\.
+	var volume [windows.MAX_PATH]uint16
+	if err := windows.GetVolumeNameForVolumeMountPoint(rootName, &volume[0], uint32(len(volume))); err == nil {
+		name := windows.UTF16ToString(volume[:])
+		if start, end := strings.Index(name, "{"), strings.Index(name, "}"); start >= 0 && end > start {
+			key := `Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\` + name[start:end+1]
+			if off, ok := registryNumber(registry.CURRENT_USER, key, "NukeOnDelete"); ok && off != 0 {
+				return errNoBin
+			}
+			if megabytes, ok := registryNumber(registry.CURRENT_USER, key, "MaxCapacity"); ok {
+				return binRoom(int64(megabytes)<<20, size)
+			}
+		}
+	}
+	// Never opened or changed: Windows takes a tenth of the first 40 GB and a twentieth of the rest.
+	var free, total, all uint64
+	if err := windows.GetDiskFreeSpaceEx(rootName, &free, &total, &all); err != nil {
+		return err
+	}
+	const first = 40 << 30
+	room := int64(min(total, first) / 10)
+	if total > first {
+		room += int64((total - first) / 20)
+	}
+	return binRoom(room, size)
+}
+
+func binRoom(room, size int64) error {
+	if size > room {
+		return errBinSmall
+	}
+	return nil
+}
+
+func registryNumber(hive registry.Key, path, name string) (uint64, bool) {
+	key, err := registry.OpenKey(hive, path, registry.QUERY_VALUE)
+	if err != nil {
+		return 0, false
+	}
+	defer key.Close()
+	value, _, err := key.GetIntegerValue(name)
+	return value, err == nil
+}
+
+// platformRecycle moves one file, or one folder with all that is in it, to the Recycle Bin,
+// and leaves it where it is if it cannot.
 func platformRecycle(path string) error {
 	const (
 		foDelete           = 3
@@ -41,20 +107,28 @@ func platformRecycle(path string) error {
 	if err != nil {
 		return err
 	}
-	root, err := windows.UTF16PtrFromString(filepath.VolumeName(full) + `\`)
-	if err != nil {
+	var size int64
+	if err := filepath.WalkDir(full, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil && info.Mode().IsRegular() {
+			size += info.Size()
+		}
+		return err
+	}); err != nil {
 		return err
 	}
-	// Network and removable drives have no Recycle Bin: Windows would delete for good there.
-	if windows.GetDriveType(root) != windows.DRIVE_FIXED {
-		return errors.New("this drive has no Recycle Bin")
+	if err := platformBinTakes(full, size); err != nil {
+		return err
 	}
 	from, err := windows.UTF16FromString(full)
 	if err != nil {
 		return err
 	}
 	if len(from) >= windows.MAX_PATH {
-		return errors.New("its path is too long for the Recycle Bin")
+		return errLongPath
 	}
 	from = append(from, 0) // the list of paths ends with an empty one
 	operation := fileOperation{
