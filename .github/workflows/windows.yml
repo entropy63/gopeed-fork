@@ -17,6 +17,11 @@ on:
         required: false
         type: boolean
         default: false
+      only_door:
+        description: "Only the tests of the narrow pipe for Tether. Nothing is built or handed back."
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -40,12 +45,29 @@ jobs:
         with:
           go-version: "1.27.4"
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
-        if: ${{ !inputs.repeat_remote_test }}
+        if: ${{ !inputs.repeat_remote_test && !inputs.only_door }}
         with:
           channel: stable
           flutter-version: "3.41.6"
+      - name: Door tests
+        if: ${{ inputs.only_door }}
+        shell: pwsh
+        run: |
+          go build -tags nosqlite ./pkg/... ./internal/...
+          $built = $LASTEXITCODE
+          go vet -tags nosqlite ./pkg/door/ ./pkg/download/
+          $vetted = $LASTEXITCODE
+          go test -tags nosqlite -timeout 10m -run Door -v ./pkg/door/ ./pkg/download/ ./internal/protocol/bt/ ./pkg/util/
+          if ($LASTEXITCODE -ne 0 -or $built -ne 0 -or $vetted -ne 0) { exit 1 }
+      - name: Formatting of the door, for information
+        if: ${{ !cancelled() && inputs.only_door }}
+        shell: bash
+        run: |
+          for file in $(grep -rl "27 December 2026" --include=*.go pkg internal); do
+            git show "HEAD:$file" | gofmt -d || true
+          done
       - name: Build
-        if: ${{ !inputs.repeat_remote_test }}
+        if: ${{ !inputs.repeat_remote_test && !inputs.only_door }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -70,18 +92,22 @@ jobs:
           Compress-Archive -Path "$release\*" -DestinationPath out\gopeed-custom-windows-x64.zip
           (Get-FileHash out\gopeed-custom-windows-x64.zip -Algorithm SHA256).Hash | Tee-Object out\SHA256.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !inputs.tests_of && !inputs.repeat_remote_test }}
+        if: ${{ !inputs.tests_of && !inputs.repeat_remote_test && !inputs.only_door }}
         with:
           name: gopeed-custom-windows-x64
           path: ui/flutter/out/
           if-no-files-found: error
           retention-days: 14
       - name: Engine tests
-        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.skip_tests }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
         shell: pwsh
-        run: go test -tags nosqlite ./pkg/download/ ./pkg/api/ ./pkg/rest/
+        run: |
+          go test -tags nosqlite ./pkg/door/ ./pkg/download/ ./pkg/api/ ./pkg/rest/
+          $engine = $LASTEXITCODE
+          go test -tags nosqlite -run Door ./internal/protocol/bt/ ./pkg/util/
+          if ($LASTEXITCODE -ne 0 -or $engine -ne 0) { exit 1 }
       - name: App tests
-        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.skip_tests }}
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
         shell: pwsh
         working-directory: ui/flutter
         run: flutter test
