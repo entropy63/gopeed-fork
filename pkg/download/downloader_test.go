@@ -5136,6 +5136,9 @@ func TestDownloader_TaskGroupRelativeMemberPath(t *testing.T) {
 }
 
 func TestDownloader_TaskGroupRelativeParentPath(t *testing.T) {
+	// Changed in this fork: on Windows the temporary folder can be on another drive than the
+	// source, and no relative path leads from one to the other.
+	t.Chdir(t.TempDir())
 	d := newTaskGroupDownloader(t, nil, 0)
 	cwd, err := os.Getwd()
 	if err != nil {
