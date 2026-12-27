@@ -57,8 +57,28 @@ jobs:
           $built = $LASTEXITCODE
           go vet -tags nosqlite ./pkg/door/ ./pkg/download/
           $vetted = $LASTEXITCODE
-          go test -tags nosqlite -timeout 10m -run Door -v ./pkg/door/ ./pkg/download/ ./internal/protocol/bt/ ./pkg/util/
+          go test -tags nosqlite -timeout 10m -run Door -v ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
           if ($LASTEXITCODE -ne 0 -or $built -ne 0 -or $vetted -ne 0) { exit 1 }
+      - name: All tests of what the door changed below it
+        if: ${{ !cancelled() && inputs.only_door }}
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          go test -tags nosqlite -timeout 20m ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
+          exit $LASTEXITCODE
+      - name: Door tests with the race detector
+        if: ${{ !cancelled() && inputs.only_door }}
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          # It needs a C compiler, which this machine has at the time of writing.
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            Write-Host "::warning::No C compiler, so the race detector did not run."
+            exit 0
+          }
+          $env:CGO_ENABLED = "1"
+          go test -race -tags nosqlite -timeout 20m -run Door ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
+          exit $LASTEXITCODE
       - name: Formatting of the door, for information
         if: ${{ !cancelled() && inputs.only_door }}
         shell: bash
@@ -104,7 +124,7 @@ jobs:
         run: |
           go test -tags nosqlite ./pkg/door/ ./pkg/download/ ./pkg/api/ ./pkg/rest/
           $engine = $LASTEXITCODE
-          go test -tags nosqlite -run Door ./internal/protocol/bt/ ./pkg/util/
+          go test -tags nosqlite -run Door ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
           if ($LASTEXITCODE -ne 0 -or $engine -ne 0) { exit 1 }
       - name: App tests
         if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
