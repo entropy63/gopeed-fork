@@ -4,6 +4,7 @@ package download
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -150,7 +151,7 @@ func TestDoorFilesStayWithoutABin(t *testing.T) {
 			writeFiles(t, dir, "Pack/a.mkv", "Pack/b.mkv")
 			torrentTask(d, "bt", dir, "Pack", nil, "a.mkv", "b.mkv")
 			removed, err := d.RemoveWithFiles("bt", true)
-			if err != nil || removed.Binned != 0 || removed.Stayed != 2 || removed.Why != c.want {
+			if err != nil || removed.Binned != 0 || removed.Stayed != 2 || removed.Why != c.want || !removed.FolderStayed {
 				t.Fatalf("%+v, %v", removed, err)
 			}
 			wantTree(t, dir, "Pack/", "Pack/a.mkv", "Pack/b.mkv")
@@ -282,5 +283,99 @@ func TestDoorFolders(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"standard", "f", "e", "d", "c", "b"}) {
 		t.Fatalf("%q", names)
+	}
+}
+
+// What a torrent finds on the disk before its first start is not its own.
+func TestDoorCancelLeavesWhatWasThereBefore(t *testing.T) {
+	bin := fakeBin(t)
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	writeFiles(t, dir, "Pack/a.mkv", "Pack/b.mkv.part")
+	task := torrentTask(d, "bt", dir, "Pack", nil, "a.mkv", "b.mkv", "c.mkv")
+	task.Status = base.DownloadStatusPause
+	task.FilesBefore = filesBefore(task)
+	if !slices.Equal(task.FilesBefore, []int{0, 1}) {
+		t.Fatalf("%v", task.FilesBefore)
+	}
+	writeFiles(t, dir, "Pack/c.mkv.part", "Pack/a.mkv.part")
+	if stored := task.clone(); !slices.Equal(stored.FilesBefore, task.FilesBefore) {
+		t.Fatalf("stored as %v", stored.FilesBefore)
+	}
+
+	removed, err := d.RemoveWithFiles("bt", false)
+	if err != nil || *removed != (Removed{Binned: 1, Stayed: 3, Why: StayBefore, FolderStayed: true}) {
+		t.Fatalf("%+v, %v", removed, err)
+	}
+	wantTree(t, dir, "Pack/", "Pack/a.mkv", "Pack/a.mkv.part", "Pack/b.mkv.part")
+	wantTree(t, bin, "c.mkv.part")
+}
+
+// A finished file that does not have its size any more is somebody else's by now.
+func TestDoorAReplacedFileStays(t *testing.T) {
+	bin := fakeBin(t)
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	writeFiles(t, dir, "mine.bin", "other.bin", "stream.mp4")
+	for _, name := range []string{"mine.bin", "other.bin", "stream.mp4"} {
+		task := doneTask(d, name, dir, "", nil, name)
+		task.Protocol = "http"
+		task.Meta.Res.Files[0].Size = int64(len("content of " + name))
+	}
+	d.GetTask("other.bin").Meta.Res.Files[0].Size++
+	// The size of a video stream is only an estimate.
+	stream := d.GetTask("stream.mp4")
+	stream.Protocol = "hls"
+	stream.Meta.Res.Files[0].Size++
+	for name, want := range map[string]Removed{
+		"mine.bin": {Binned: 1}, "other.bin": {Stayed: 1, Why: StayOther}, "stream.mp4": {Binned: 1},
+	} {
+		if removed, err := d.RemoveWithFiles(name, true); err != nil || *removed != want {
+			t.Errorf("%s: %+v, %v", name, removed, err)
+		}
+	}
+	wantTree(t, dir, "other.bin")
+	wantTree(t, bin, "mine.bin", "stream.mp4")
+}
+
+// One wrong name in another download does not give its other files away.
+func TestDoorAFileSharedWithAWrongDownloadStays(t *testing.T) {
+	fakeBin(t)
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	writeFiles(t, dir, "Pack/a.mkv")
+	torrentTask(d, "first", dir, "Pack", nil, "a.mkv")
+	other := torrentTask(d, "second", dir, "Pack", nil, "b.mkv", "a.mkv")
+	other.Meta.Res.Files[0].Name = `..\..\outside.txt`
+	removed, err := d.RemoveWithFiles("first", true)
+	if err != nil || *removed != (Removed{Stayed: 1, Why: StayShared, FolderStayed: true}) {
+		t.Fatalf("%+v, %v", removed, err)
+	}
+	wantTree(t, dir, "Pack/", "Pack/a.mkv")
+}
+
+// Two phones press the same button: the files are moved by one of them only.
+func TestDoorRemovedByTwoAtOnce(t *testing.T) {
+	fakeBin(t)
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	for i := range 30 {
+		name := fmt.Sprintf("%d.bin", i)
+		writeFiles(t, dir, name)
+		doneTask(d, name, dir, "", nil, name)
+		results := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := d.RemoveWithFiles(name, true)
+				results <- err
+			}()
+		}
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil || !errors.Is(second, ErrTaskNotFound) {
+			t.Fatalf("%v and %v", first, second)
+		}
 	}
 }

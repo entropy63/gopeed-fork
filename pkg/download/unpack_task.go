@@ -32,7 +32,7 @@ type unpackJob struct {
 func (d *Downloader) reportUnpack(task *Task) unpackProgress {
 	return func(done, total int) {
 		if total > 0 {
-			task.Progress.ExtractProgress = done * 100 / total
+			task.setUnpackPercent(done * 100 / total)
 			d.emit(EventKeyProgress, task)
 		}
 	}
@@ -50,10 +50,7 @@ func (d *Downloader) handleUnpacked(task *Task, result *unpackResult, err error,
 	}
 	d.handleExtractionResult(task, err, volumes, deleteAfter)
 	if err == nil && deleteAfter && kept != "" {
-		task.Progress.ExtractMessage = kept
-		task.Progress.ExtractCode = FailArchiveKept
-		d.emit(EventKeyProgress, task)
-		d.putTaskRecord(task, task.clone())
+		d.setUnpackState(task, ExtractStatusDone, 100, kept, FailArchiveKept)
 	}
 }
 
@@ -101,7 +98,7 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 		if d.taskStatus(task) != base.DownloadStatusDone {
 			return 0, fmt.Errorf("%q has not finished downloading", task.Name())
 		}
-		if status := task.Progress.ExtractStatus; status == ExtractStatusQueued || status == ExtractStatusExtracting {
+		if task.isUnpacking() {
 			return 0, ErrUnpackBusy
 		}
 		for _, file := range taskFiles(task) {
@@ -146,8 +143,8 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 			}
 		}
 	}
-	for _, task := range owners {
-		d.setUnpackState(task, ExtractStatusQueued, 0, "", "")
+	if !d.claimUnpack(owners...) {
+		return 0, ErrUnpackBusy
 	}
 
 	job := NewExtractionJob("unpack:"+owners[0].ID, func() {
@@ -157,13 +154,59 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 	return len(jobs), nil
 }
 
+// claimUnpack marks downloads as waiting to be unpacked, all of them or, if one of them is
+// being unpacked already, none. Of two who ask at the same time only one gets them.
+func (d *Downloader) claimUnpack(tasks ...*Task) bool {
+	claimed := func() bool {
+		d.unpackLock.Lock()
+		defer d.unpackLock.Unlock()
+		if slices.ContainsFunc(tasks, (*Task).isUnpacking) {
+			return false
+		}
+		for _, task := range tasks {
+			task.statusLock.Lock()
+			task.Progress.ExtractStatus = ExtractStatusQueued
+			task.statusLock.Unlock()
+		}
+		return true
+	}()
+	if claimed {
+		for _, task := range tasks {
+			d.setUnpackState(task, ExtractStatusQueued, 0, "", "")
+		}
+	}
+	return claimed
+}
+
+func (t *Task) isUnpacking() bool {
+	t.statusLock.Lock()
+	defer t.statusLock.Unlock()
+	return t.Progress.ExtractStatus == ExtractStatusQueued || t.Progress.ExtractStatus == ExtractStatusExtracting
+}
+
+func (t *Task) setUnpackPercent(percent int) {
+	t.statusLock.Lock()
+	t.Progress.ExtractProgress = percent
+	t.statusLock.Unlock()
+}
+
 func (d *Downloader) setUnpackState(task *Task, status ExtractStatus, progress int, message string, code FailCode) {
-	task.Progress.ExtractStatus = status
-	task.Progress.ExtractProgress = progress
-	task.Progress.ExtractMessage = message
-	task.Progress.ExtractCode = code
+	d.changeProgress(task, func(p *Progress) {
+		p.ExtractStatus = status
+		p.ExtractProgress = progress
+		p.ExtractMessage = message
+		p.ExtractCode = code
+	})
+}
+
+// changeProgress changes what others may be reading, then tells and stores it.
+func (d *Downloader) changeProgress(task *Task, change func(*Progress)) {
+	task.statusLock.Lock()
+	change(task.Progress)
+	snapshot := task.clone()
+	task.statusLock.Unlock()
 	d.emit(EventKeyProgress, task)
-	d.putTaskRecord(task, task.clone())
+	d.putTaskRecord(task, snapshot)
 }
 
 func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bool, password string) {
@@ -180,7 +223,7 @@ func (d *Downloader) runUnpack(jobs []*unpackJob, owners []*Task, deleteAfter bo
 			}
 			percent := (i*100 + done*100/total) / len(jobs)
 			for _, task := range job.owners {
-				task.Progress.ExtractProgress = percent
+				task.setUnpackPercent(percent)
 				d.emit(EventKeyProgress, task)
 			}
 		})

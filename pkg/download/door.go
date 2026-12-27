@@ -65,14 +65,44 @@ func (d *Downloader) View(id string) (DownloadView, bool) {
 	return task.view(), true
 }
 
-// view takes only the lock that nobody holds for long. The other one is held while a
-// download waits for its server.
+// taskFacts is what a view needs from the metadata of a task.
+type taskFacts struct {
+	name  string
+	size  int64
+	files int
+}
+
+// look reads the metadata. The caller holds both locks of the task, or is the only one who
+// knows it.
+func (t *Task) look() taskFacts {
+	facts := taskFacts{name: t.viewName()}
+	if t.Meta != nil && t.Meta.Res != nil {
+		facts.size = max(0, t.Meta.Res.Size)
+		facts.files = len(t.Meta.Res.Files)
+		if t.Meta.Opts != nil && len(t.Meta.Opts.SelectFiles) > 0 {
+			facts.files = len(t.Meta.Opts.SelectFiles)
+		}
+	}
+	return facts
+}
+
+// view never waits for the lock that is held while a download waits for its server, and
+// whose holder changes the metadata. While it is in use, what was seen last has to do.
 func (t *Task) view() DownloadView {
+	free := t.lock.TryLock()
+	if free {
+		defer t.lock.Unlock()
+	}
 	t.statusLock.Lock()
 	defer t.statusLock.Unlock()
+	if free {
+		t.known = t.look()
+	}
 	view := DownloadView{
 		ID:        t.ID,
-		Name:      t.viewName(),
+		Name:      t.known.name,
+		Size:      t.known.size,
+		Files:     t.known.files,
 		Status:    t.Status,
 		Torrent:   t.Protocol == "bt",
 		CreatedAt: t.CreatedAt,
@@ -86,13 +116,6 @@ func (t *Task) view() DownloadView {
 	finished := t.Status == base.DownloadStatusDone
 	if finished && t.DoneAt != nil {
 		view.DoneAt = *t.DoneAt
-	}
-	if t.Meta != nil && t.Meta.Res != nil {
-		view.Size = max(0, t.Meta.Res.Size)
-		view.Files = len(t.Meta.Res.Files)
-		if t.Meta.Opts != nil && len(t.Meta.Opts.SelectFiles) > 0 {
-			view.Files = len(t.Meta.Opts.SelectFiles)
-		}
 	}
 	if t.Progress != nil {
 		view.Done = max(0, t.Progress.Downloaded)
@@ -113,10 +136,10 @@ func (t *Task) view() DownloadView {
 		}
 	}
 	if finished {
-		if t.unpackable == nil {
+		if t.unpackable == nil && free {
 			t.unpackable = util.Ptr(hasArchive(t.Meta))
 		}
-		view.CanUnpack = *t.unpackable
+		view.CanUnpack = t.unpackable != nil && *t.unpackable
 	}
 	return view
 }
@@ -198,24 +221,13 @@ func (d *Downloader) StopUploading(id string) error {
 // GoOn lets one paused, waiting or failed download run. If too many run already, one of
 // those waits for its turn.
 func (d *Downloader) GoOn(id string) error {
-	if d.GetTask(id) == nil {
+	task := d.GetTask(id)
+	if id == "" || task == nil {
 		return ErrTaskNotFound
 	}
-	// Continue leaves a waiting download in the queue as well, which would start it a
-	// second time after a later pause.
-	d.lock.Lock()
-	queued := slices.IndexFunc(d.waitTasks, func(task *Task) bool { return task.ID == id })
-	var waiting *Task
-	if queued >= 0 {
-		waiting = d.waitTasks[queued]
-		d.waitTasks = slices.Delete(slices.Clone(d.waitTasks), queued, queued+1)
-	}
-	d.lock.Unlock()
 	err := d.Continue(&TaskFilter{IDs: []string{id}})
-	if err != nil && waiting != nil && d.taskStatus(waiting) == base.DownloadStatusWait {
-		d.lock.Lock()
-		d.waitTasks = append([]*Task{waiting}, d.waitTasks...)
-		d.lock.Unlock()
+	if errors.Is(err, ErrTaskNotFound) && d.taskStatus(task) == base.DownloadStatusRunning {
+		return nil // somebody else was quicker
 	}
 	return err
 }
@@ -260,11 +272,12 @@ func (d *Downloader) DownloadFolders() []string {
 	return folders
 }
 
-// CreateFrom downloads what ResolveWithID found: into dir, and of its files those with these
-// numbers (all if nil). It returns the IDs of the new downloads.
-func (d *Downloader) CreateFrom(found *ResolveResult, dir string, files []int) ([]string, error) {
+// CreateFrom downloads what LookWithID found: into dir, and of its files those with these
+// numbers (all if nil). It returns the IDs of the new downloads, and how many of the files
+// did not become one.
+func (d *Downloader) CreateFrom(found *ResolveResult, dir string, files []int) (ids []string, missing int, err error) {
 	if found == nil || found.Res == nil || len(found.Res.Files) == 0 {
-		return nil, errors.New("nothing was found to download")
+		return nil, 0, errors.New("nothing was found to download")
 	}
 	if files == nil {
 		files = make([]int, len(found.Res.Files))
@@ -273,19 +286,19 @@ func (d *Downloader) CreateFrom(found *ResolveResult, dir string, files []int) (
 		}
 	}
 	if len(files) == 0 {
-		return nil, errors.New("no file was chosen")
+		return nil, 0, errors.New("no file was chosen")
 	}
 	for _, index := range files {
 		if index < 0 || index >= len(found.Res.Files) {
-			return nil, errors.New("there is no file with this number")
+			return nil, 0, errors.New("there is no file with this number")
 		}
 	}
 	if found.ID != "" {
 		id, err := d.CreateWithOptions(found.ID, &base.Options{Path: dir, SelectFiles: files, SkipAutoCategorize: true})
 		if id == "" {
-			return nil, err
+			return nil, 0, err
 		}
-		return []string{id}, nil
+		return []string{id}, 0, nil
 	}
 
 	// An extension found it: each file has its own address and becomes its own download,
@@ -301,11 +314,11 @@ func (d *Downloader) CreateFrom(found *ResolveResult, dir string, files []int) (
 	for _, index := range files {
 		file := found.Res.Files[index]
 		if file.Req == nil {
-			return nil, errors.New("a file has no address")
+			return nil, 0, errors.New("a file has no address")
 		}
 		sub, ok := safeRelative(file.Path)
 		if !ok {
-			return nil, fetcher.ErrUnsafeName
+			return nil, 0, fetcher.ErrUnsafeName
 		}
 		batch.Reqs = append(batch.Reqs, &base.CreateTaskBatchItem{
 			Req: file.Req,
@@ -319,9 +332,9 @@ func (d *Downloader) CreateFrom(found *ResolveResult, dir string, files []int) (
 	}
 	result, err := d.CreateDirectBatchWithResult(batch)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return result.TaskIDs, nil
+	return result.TaskIDs, len(files) - len(result.TaskIDs), nil
 }
 
 // DoorOn reports whether the settings allow the door. Unless switched off it is open.

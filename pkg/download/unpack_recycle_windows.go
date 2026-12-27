@@ -33,10 +33,15 @@ type fileOperation struct {
 // platformBinTakes says why the Recycle Bin of the drive that path is on would not keep this
 // many bytes. Windows would offer to delete them for good instead.
 func platformBinTakes(path string, size int64) error {
-	root := filepath.VolumeName(path) + `\`
-	rootName, err := windows.UTF16PtrFromString(root)
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
+	}
+	// Another drive can be mounted in a folder of this one, with a bin of its own or none.
+	var root [windows.MAX_PATH + 1]uint16
+	rootName := &root[0]
+	if err := windows.GetVolumePathName(name, rootName, uint32(len(root))); err != nil {
+		return errNoBin
 	}
 	// Network and removable drives have no Recycle Bin: Windows would delete for good there.
 	if windows.GetDriveType(rootName) != windows.DRIVE_FIXED {
@@ -51,9 +56,9 @@ func platformBinTakes(path string, size int64) error {
 	// The settings of the bin are kept by the drive's own name, \\?\Volume{...}\.
 	var volume [windows.MAX_PATH]uint16
 	if err := windows.GetVolumeNameForVolumeMountPoint(rootName, &volume[0], uint32(len(volume))); err == nil {
-		name := windows.UTF16ToString(volume[:])
-		if start, end := strings.Index(name, "{"), strings.Index(name, "}"); start >= 0 && end > start {
-			key := `Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\` + name[start:end+1]
+		volumeName := windows.UTF16ToString(volume[:])
+		if start, end := strings.Index(volumeName, "{"), strings.Index(volumeName, "}"); start >= 0 && end > start {
+			key := `Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\` + volumeName[start:end+1]
 			if off, ok := registryNumber(registry.CURRENT_USER, key, "NukeOnDelete"); ok && off != 0 {
 				return errNoBin
 			}

@@ -85,7 +85,12 @@ type Task struct {
 	// FailCode says why the task failed (added in this fork)
 	FailCode FailCode `json:"failCode,omitempty"`
 
-	unpackable *bool // whether a finished task holds an archive, see door.go
+	// FilesBefore are the numbers of a torrent's files that were on the disk before the
+	// task wrote anything (added in this fork)
+	FilesBefore []int `json:"filesBefore,omitempty"`
+
+	unpackable *bool     // whether a finished task holds an archive, see door.go
+	known      taskFacts // what door.go shows while the task is in use elsewhere
 
 	group *TaskGroup
 

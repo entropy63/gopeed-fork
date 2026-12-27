@@ -41,6 +41,10 @@ const (
 	StayShared   StayCode = "shared"     // another download in the list has the same file
 	StayFinished StayCode = "finished"   // it finished just before it could be cancelled
 	StayUnsafe   StayCode = "wrong-name" // a name leads out of the folder
+	// StayBefore: a torrent found the files on the disk, so somebody else put them there.
+	StayBefore StayCode = "there-before"
+	// StayOther: the file does not have the size the download had, so it was replaced or changed.
+	StayOther StayCode = "other-file"
 )
 
 // Removed tells what became of the files.
@@ -48,7 +52,7 @@ type Removed struct {
 	Binned int      // files that are in the Recycle Bin now
 	Stayed int      // files that are still there
 	Why    StayCode // why, for the first one that stayed
-	// FolderStayed: the download's folder holds something else, so it is still there.
+	// FolderStayed: the download has a folder of its own, and that is still there.
 	FolderStayed bool
 }
 
@@ -62,7 +66,15 @@ func (r *Removed) stay(files int, why StayCode) {
 // ownFiles are the files a download has, or could have, written.
 type ownFiles struct {
 	folder string // its own folder, empty for a single file
-	files  []string
+	files  []ownFile
+}
+
+type ownFile struct {
+	path string
+	// index is the number of the file in the download.
+	index int
+	// size is what it has when it is finished, or -1 if that is not known for certain.
+	size int64
 }
 
 // RemoveWithFiles takes a finished (or, with finished false, an unfinished) download off the
@@ -78,8 +90,13 @@ func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error)
 	if view := task.view(); view.Unpacking() {
 		return nil, ErrUnpackBusy
 	}
-	if err := d.Delete(&TaskFilter{IDs: []string{id}}, false); err != nil {
+	// Somebody else may be deleting the same one. Only one of them goes on to the files.
+	taken, err := d.deleteTasks(&TaskFilter{IDs: []string{id}}, false)
+	if err != nil {
 		return nil, err
+	}
+	if !slices.Contains(taken, task) {
+		return nil, ErrTaskNotFound
 	}
 
 	// From here on nothing of this download starts again, so its names are final.
@@ -94,19 +111,53 @@ func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error)
 	}
 	if !finished && snapshot.Status == base.DownloadStatusDone {
 		there := 0
-		for _, path := range own.files {
-			if pathTaken(path) {
+		for _, file := range own.files {
+			if pathTaken(file.path) {
 				there++
 			}
 		}
 		removed.stay(there, StayFinished)
-		return removed, nil
+	} else {
+		d.recycleOwn(own, removed, notOurs(snapshot, finished))
+		if task.group != nil {
+			d.removeLeftGroupFolder(task.group)
+		}
 	}
-	d.recycleOwn(own, removed)
-	if task.group != nil {
-		d.removeLeftGroupFolder(task.group)
-	}
+	removed.FolderStayed = own.folder != "" && pathTaken(own.folder)
 	return removed, nil
+}
+
+// notOurs tells why a file that has the name of one of the download's is not its own, or is
+// empty if nothing speaks against it.
+func notOurs(task *Task, finished bool) func(ownFile, fs.FileInfo) StayCode {
+	before := map[int]bool{}
+	if !finished {
+		for _, index := range task.FilesBefore {
+			before[index] = true
+		}
+	}
+	return func(file ownFile, info fs.FileInfo) StayCode {
+		if before[file.index] {
+			return StayBefore
+		}
+		if finished && file.size >= 0 && info.Size() != file.size {
+			return StayOther
+		}
+		return ""
+	}
+}
+
+// filesBefore lists the files of a torrent that are on the disk before it writes anything.
+// Other downloads get a name that is not taken. The task has its final names.
+func filesBefore(task *Task) []int {
+	own, _ := filesOf(task)
+	var before []int
+	for _, file := range own.files {
+		if pathTaken(file.path) && !slices.Contains(before, file.index) {
+			before = append(before, file.index)
+		}
+	}
+	return before
 }
 
 // removeLeftGroupFolder removes the folder of a group once its last download is gone and
@@ -122,7 +173,8 @@ func (d *Downloader) removeLeftGroupFolder(group *TaskGroup) {
 	removeEmptyGroupDirectories(group.Path)
 }
 
-// filesOf lists the files of a download by its names. It does not look at the disk.
+// filesOf lists the files of a download by its names. It does not look at the disk. With an
+// error it still lists those whose names are in order.
 func filesOf(task *Task) (*ownFiles, error) {
 	own := &ownFiles{}
 	meta := task.Meta
@@ -131,24 +183,34 @@ func filesOf(task *Task) (*ownFiles, error) {
 	if meta == nil || meta.Res == nil || meta.Opts == nil || len(meta.Res.Files) == 0 || task.NeedsPreparation {
 		return own, nil
 	}
-	if err := meta.CheckNames(); err != nil {
-		return nil, err
-	}
+	wrong := meta.CheckNames()
 	root := filepath.Clean(meta.Opts.Path)
 	if !filepath.IsAbs(root) {
-		return nil, errNotPlaced
+		return own, errNotPlaced
 	}
 	torrent := task.Protocol == "bt"
-	add := func(path string) error {
+	// Video streams (HLS) and ed2k only estimate a size, or give it in another place.
+	sure := torrent || task.Protocol == "http" || task.Protocol == "ftp"
+	add := func(path string, index int, size int64) {
 		inside, err := filepath.Rel(root, path)
 		if err != nil || inside == "." || !filepath.IsLocal(inside) {
-			return errNotPlaced
+			if wrong == nil {
+				wrong = errNotPlaced
+			}
+			return
 		}
-		own.files = append(own.files, path)
-		return nil
+		own.files = append(own.files, ownFile{path, index, size})
+	}
+	sizeOf := func(file *base.FileInfo) int64 {
+		// 0 can also mean that the server never told.
+		if !sure || file.Size <= 0 {
+			return -1
+		}
+		return file.Size
 	}
 	if meta.Res.Name == "" && !torrent {
-		return own, add(filepath.Clean(meta.SingleFilepath()))
+		add(filepath.Clean(meta.SingleFilepath()), 0, sizeOf(meta.Res.Files[0]))
+		return own, wrong
 	}
 	home := root
 	if meta.Res.Name != "" {
@@ -163,21 +225,19 @@ func filesOf(task *Task) (*ownFiles, error) {
 	for i, file := range meta.Res.Files {
 		path := filepath.Join(home, file.Path, file.Name)
 		if selected(i) {
-			if err := add(path); err != nil {
-				return nil, err
-			}
+			add(path, i, sizeOf(file))
 		}
 		// A piece of a torrent can reach into a file that nobody asked for.
 		if torrent {
-			if err := add(path + ".part"); err != nil {
-				return nil, err
-			}
+			add(path+".part", i, -1)
 		}
 	}
-	return own, nil
+	return own, wrong
 }
 
-// pathKey is the same for two paths that name the same file.
+// pathKey is the same for two paths that name the same file. It compares names only: a file
+// that is reached by a junction, a mapped drive or a short name (PROGRA~1) as well counts as
+// two files.
 func pathKey(path string) string {
 	path = filepath.Clean(path)
 	if runtime.GOOS != "windows" {
@@ -193,7 +253,8 @@ func pathKey(path string) string {
 }
 
 // recycleOwn moves the files to the bin, and their folder if nothing else is in it.
-func (d *Downloader) recycleOwn(own *ownFiles, removed *Removed) {
+// Files that notOurs has a reason against stay.
+func (d *Downloader) recycleOwn(own *ownFiles, removed *Removed, notOurs func(ownFile, fs.FileInfo) StayCode) {
 	others := map[string]bool{}
 	d.lock.Lock()
 	tasks := append([]*Task(nil), d.tasks...)
@@ -206,23 +267,28 @@ func (d *Downloader) recycleOwn(own *ownFiles, removed *Removed) {
 			other.Meta = &fetcher.FetcherMeta{Res: task.Meta.Res, Opts: task.Meta.Opts}
 		}
 		task.statusLock.Unlock()
-		if theirs, err := filesOf(other); err == nil {
-			for _, path := range theirs.files {
-				others[pathKey(path)] = true
-			}
+		// One wrong name in it does not make its other files free to take.
+		theirs, _ := filesOf(other)
+		for _, file := range theirs.files {
+			others[pathKey(file.path)] = true
 		}
 	}
 
 	var files []string
 	var total int64
 	mine := map[string]bool{}
-	for _, path := range own.files {
+	for _, file := range own.files {
+		path := file.path
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if others[pathKey(path)] {
 			removed.stay(1, StayShared)
+			continue
+		}
+		if why := notOurs(file, info); why != "" {
+			removed.stay(1, why)
 			continue
 		}
 		mine[pathKey(path)] = true
@@ -255,16 +321,10 @@ func (d *Downloader) recycleOwn(own *ownFiles, removed *Removed) {
 		}
 		removed.Binned++
 	}
-	if own.folder == "" {
-		return
-	}
 	for _, dir := range own.folders() {
 		if info, err := os.Lstat(dir); err == nil && info.IsDir() {
 			os.Remove(dir) // does nothing to a folder that is not empty
 		}
-	}
-	if _, err := os.Lstat(own.folder); err == nil {
-		removed.FolderStayed = true
 	}
 }
 
@@ -296,8 +356,8 @@ func (own *ownFiles) folders() []string {
 	top := len(pathKey(own.folder))
 	seen := map[string]bool{}
 	var folders []string
-	for _, path := range own.files {
-		for dir := filepath.Dir(path); len(pathKey(dir)) >= top && !seen[pathKey(dir)]; dir = filepath.Dir(dir) {
+	for _, file := range own.files {
+		for dir := filepath.Dir(file.path); len(pathKey(dir)) >= top && !seen[pathKey(dir)]; dir = filepath.Dir(dir) {
 			seen[pathKey(dir)] = true
 			folders = append(folders, dir)
 		}

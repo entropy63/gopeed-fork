@@ -4,7 +4,16 @@ package download
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/GopeedLab/gopeed/internal/fetcher"
 	"github.com/GopeedLab/gopeed/pkg/base"
@@ -97,5 +106,335 @@ func TestDoorSwitchIsKept(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("told %d times", calls)
+	}
+}
+
+// slowManager makes downloads that hang while they look for their content ("slow" in the
+// address), or break in one of two places.
+type slowManager struct {
+	*generationTestManager
+	begun chan struct{}
+	gate  chan struct{}
+}
+
+type slowFetcher struct {
+	*generationTestFetcher
+	manager *slowManager
+}
+
+func (m *slowManager) Build() fetcher.Fetcher {
+	return &slowFetcher{&generationTestFetcher{manager: m.generationTestManager, meta: &fetcher.FetcherMeta{}}, m}
+}
+
+func (f *slowFetcher) Resolve(req *base.Request) error {
+	if strings.Contains(req.URL, "slow") {
+		f.manager.begun <- struct{}{}
+		<-f.manager.gate
+	}
+	if strings.Contains(req.URL, "breaks-looking") {
+		panic("looking")
+	}
+	return f.generationTestFetcher.Resolve(req)
+}
+
+func (f *slowFetcher) Start() error {
+	if strings.Contains(f.Meta().Req.URL, "breaks-starting") {
+		panic("starting")
+	}
+	return f.generationTestFetcher.Start()
+}
+
+// oneAtATime returns an engine that runs one download at a time, and what opens the gate.
+func oneAtATime(t *testing.T) (*Downloader, *slowManager, func()) {
+	t.Helper()
+	manager := &slowManager{&generationTestManager{holdOpen: true}, make(chan struct{}, 8), make(chan struct{})}
+	d := NewDownloader(&DownloaderConfig{
+		Storage: NewMemStorage(), StorageDir: t.TempDir(), TempDir: t.TempDir(),
+		FetchManagers: []fetcher.FetcherManager{manager},
+	})
+	if err := d.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	d.lock.Lock()
+	d.cfg.MaxRunning = 1
+	d.lock.Unlock()
+	open := sync.OnceFunc(func() { close(manager.gate) })
+	t.Cleanup(func() {
+		open()
+		d.Close()
+	})
+	return d, manager, open
+}
+
+func addTest(t *testing.T, d *Downloader, url string) string {
+	t.Helper()
+	id, err := d.CreateDirect(&base.Request{URL: "generation://" + url}, &base.Options{Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// soon fails if something takes longer than ten seconds, instead of hanging.
+func soon(t *testing.T, what string, run func() error) {
+	t.Helper()
+	over := make(chan error, 1)
+	go func() { over <- run() }()
+	select {
+	case err := <-over:
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s hangs", what)
+	}
+}
+
+func countRunning(d *Downloader) int {
+	n := 0
+	for _, view := range d.Views() {
+		if view.Status == base.DownloadStatusRunning {
+			n++
+		}
+	}
+	return n
+}
+
+// A download that waits for its server holds its lock for as long as that takes. Going on
+// with another one must not wait for it, and must not lift the limit for the rest.
+func TestDoorGoOnBesideADownloadThatIsStarting(t *testing.T) {
+	d, manager, open := oneAtATime(t)
+	slow := addTest(t, d, "slow")
+	select {
+	case <-manager.begun:
+	case <-time.After(10 * time.Second):
+		t.Fatal("it never began")
+	}
+	second := addTest(t, d, "second")
+	waitForStatus(t, d, second, base.DownloadStatusWait)
+	soon(t, "going on", func() error { return d.GoOn(second) })
+	soon(t, "looking at the list", func() error { d.Views(); return nil })
+	waitForStatus(t, d, second, base.DownloadStatusRunning)
+	if view, _ := d.View(slow); view.Status != base.DownloadStatusRunning {
+		t.Fatalf("the one that is starting: %q", view.Status)
+	}
+
+	// Two run now, one more than allowed. Nothing else may start.
+	third := addTest(t, d, "third")
+	d.notifyRunning()
+	open()
+	time.Sleep(300 * time.Millisecond)
+	if view, _ := d.View(third); view.Status != base.DownloadStatusWait || countRunning(d) != 2 {
+		t.Fatalf("%q, %d run", view.Status, countRunning(d))
+	}
+	soon(t, "pausing", func() error { return d.Pause(&TaskFilter{IDs: []string{second}}) })
+	time.Sleep(200 * time.Millisecond)
+	if n := countRunning(d); n != 1 {
+		t.Fatalf("%d run", n)
+	}
+	soon(t, "pausing", func() error { return d.Pause(&TaskFilter{IDs: []string{slow}}) })
+	waitForStatus(t, d, third, base.DownloadStatusRunning)
+}
+
+func TestDoorTwoGoOnAtOnceTakeOnePlace(t *testing.T) {
+	d, _, _ := oneAtATime(t)
+	ids := []string{addTest(t, d, "a"), addTest(t, d, "b"), addTest(t, d, "c")}
+	for round := range 30 {
+		for _, id := range ids {
+			if err := d.Pause(&TaskFilter{IDs: []string{id}}); err != nil && !errors.Is(err, ErrTaskNotFound) {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(20 * time.Millisecond) // pausing asks for the next one to start
+		if n := countRunning(d); n != 0 {
+			t.Fatalf("round %d: %d run although all are paused", round, n)
+		}
+		results := make(chan error, 2)
+		for _, id := range ids[:2] {
+			go func() { results <- d.GoOn(id) }()
+		}
+		for range 2 {
+			soon(t, "going on", func() error { return <-results })
+		}
+		if n := countRunning(d); n != 1 {
+			t.Fatalf("round %d: %d run", round, n)
+		}
+		d.lock.Lock()
+		waiting := len(d.waitTasks)
+		d.lock.Unlock()
+		if waiting != 1 {
+			t.Fatalf("round %d: %d wait", round, waiting)
+		}
+	}
+}
+
+// Whatever breaks while a download starts fails that download, not the program, and leaves
+// nothing locked.
+func TestDoorABrokenStartFailsOnlyThatDownload(t *testing.T) {
+	d, _, _ := oneAtATime(t)
+	for _, url := range []string{"breaks-looking", "breaks-starting"} {
+		id := addTest(t, d, url)
+		if view := waitForStatus(t, d, id, base.DownloadStatusError); view.Fail != FailUnknown {
+			t.Errorf("%s: %q", url, view.Fail)
+		}
+		soon(t, "removing", func() error {
+			_, err := d.RemoveWithFiles(id, false)
+			return err
+		})
+	}
+	waitForStatus(t, d, addTest(t, d, "good"), base.DownloadStatusRunning)
+}
+
+func TestDoorADamagedTorrentFailsOnlyThatDownload(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	id, err := d.CreateDirect(&base.Request{URL: "data:application/x-bittorrent;base64,ZDQ6aW5mb2Q="}, &base.Options{Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := waitForStatus(t, d, id, base.DownloadStatusError); view.Fail != FailDamaged {
+		t.Fatalf("%q", view.Fail)
+	}
+}
+
+// Showing a download must neither wait for the one that changes it nor read what is being
+// changed. The race detector sees the second.
+func TestDoorViewWhileTheMetadataChanges(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	task := doneTask(d, "one", t.TempDir(), "", nil, "first.bin")
+	task.Status = base.DownloadStatusRunning
+	task.Meta.Res.Size = 7
+	if view, _ := d.View("one"); view.Name != "first.bin" || view.Size != 7 {
+		t.Fatalf("%+v", view)
+	}
+	task.lock.Lock()
+	changing := make(chan struct{})
+	go func() {
+		defer close(changing)
+		for i := range 200 {
+			task.Meta.Res = &base.Resource{Size: int64(i), Files: []*base.FileInfo{{Name: "second.bin"}}}
+		}
+	}()
+	for range 200 {
+		if view, _ := d.View("one"); view.Name != "first.bin" || view.Size != 7 {
+			t.Fatalf("%+v", view)
+		}
+	}
+	<-changing
+	task.lock.Unlock()
+	if view, _ := d.View("one"); view.Name != "second.bin" || view.Size != 199 {
+		t.Fatalf("%+v", view)
+	}
+}
+
+// Two phones press "unpack" at once: the archive is unpacked once.
+func TestDoorUnpackedByTwoAtOnce(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	// Until the gate opens nothing is unpacked, so the second is never simply later.
+	gate := make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	defer open()
+	closed := make(chan struct{})
+	go GetExtractionQueue().Enqueue(NewExtractionJob("gate", func() {
+		close(closed)
+		<-gate
+	}))
+	select {
+	case <-closed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("an unpacking of another test goes on for ever")
+	}
+	var tasks []*Task
+	for i := range 20 {
+		dir := t.TempDir()
+		makeZip(t, filepath.Join(dir, "a.zip"), "a.txt")
+		task := doneTask(d, fmt.Sprint("zip", i), dir, "", nil, "a.zip")
+		tasks = append(tasks, task)
+		results := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := d.Unpack(&UnpackRequest{IDs: []string{task.ID}})
+				results <- err
+			}()
+		}
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil || !errors.Is(second, ErrUnpackBusy) {
+			t.Fatalf("%v and %v", first, second)
+		}
+	}
+	open()
+	for _, task := range tasks {
+		for start := time.Now(); task.isUnpacking(); time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > 20*time.Second {
+				t.Fatal("it is never unpacked")
+			}
+		}
+	}
+}
+
+// An extension can find files of which some cannot be downloaded at all.
+func TestDoorSaysHowManyFilesAreMissing(t *testing.T) {
+	d, _, _ := oneAtATime(t)
+	found := &ResolveResult{Res: &base.Resource{Name: "Album", Files: []*base.FileInfo{
+		{Name: "a.bin", Req: &base.Request{URL: "generation://a"}},
+		{Name: "b.bin", Req: &base.Request{URL: "nobody-knows-this://b"}},
+		{Name: "c.bin", Req: &base.Request{URL: "generation://c"}},
+	}}}
+	ids, missing, err := d.CreateFrom(found, t.TempDir(), nil)
+	if err != nil || len(ids) != 2 || missing != 1 {
+		t.Fatalf("%d, %d missing, %v", len(ids), missing, err)
+	}
+}
+
+// Looking from the door writes nothing to the disk; Gopeed's own window still fetches ahead.
+func TestDoorLookLeavesNoFile(t *testing.T) {
+	content := strings.Repeat("gopeed", 50_000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "a.bin", time.Time{}, strings.NewReader(content))
+	}))
+	defer server.Close()
+	temp, dir := t.TempDir(), t.TempDir()
+	d := NewDownloader(&DownloaderConfig{StorageDir: t.TempDir(), TempDir: temp})
+	if err := d.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Clear()
+	fetched := func() bool {
+		var names []string
+		filepath.WalkDir(temp, func(path string, entry os.DirEntry, err error) error {
+			names = append(names, filepath.Base(path))
+			return nil
+		})
+		return slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, "gopeed-prefetch-") })
+	}
+	found, err := d.LookWithID("quiet", &base.Request{URL: server.URL + "/a.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if fetched() {
+		t.Fatal("looking fetched something")
+	}
+	ids, _, err := d.CreateFrom(found, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, d, ids[0], base.DownloadStatusDone)
+	if data, err := os.ReadFile(filepath.Join(dir, "a.bin")); err != nil || string(data) != content {
+		t.Fatalf("%d bytes, %v", len(data), err)
+	}
+
+	if _, err := d.ResolveWithID("window", &base.Request{URL: server.URL + "/a.bin"}); err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); !fetched(); time.Sleep(20 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the window's own look does not fetch ahead any more")
+		}
+	}
+	if err := d.ReleaseResolve("window"); err != nil {
+		t.Fatal(err)
 	}
 }
