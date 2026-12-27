@@ -33,6 +33,11 @@ var (
 	lock      sync.Mutex
 	closeCtx  context.Context
 	closeFunc func()
+
+	// Added in this fork: how many pieces are checked at once when torrents start, over all of
+	// them. After a restart every torrent checks its files, and a disk gets slower, not faster,
+	// when all of them read at the same time.
+	pieceChecks = make(chan struct{}, 4)
 )
 
 type Fetcher struct {
@@ -161,12 +166,12 @@ func (f *Fetcher) Start() (err error) {
 		// Late v2 hashes schedule their own initial checks through the library.
 		changes := f.torrent.SubscribePieceStateChanges()
 		defer changes.Close()
-		for i, known := range hashes {
-			if !known {
-				continue
-			}
-			if err := f.torrentDropCtx.Err(); err != nil {
-				return err
+		check := func(i int) error {
+			select {
+			case pieceChecks <- struct{}{}:
+				defer func() { <-pieceChecks }()
+			case <-f.torrentDropCtx.Done():
+				return f.torrentDropCtx.Err()
 			}
 			if err := f.torrent.Piece(i).VerifyDataContext(f.torrentDropCtx); err != nil {
 				return err
@@ -176,7 +181,7 @@ func (f *Fetcher) Start() (err error) {
 			for {
 				state := f.torrent.Piece(i).State()
 				if !state.Hashing && !state.QueuedForHash && !state.Marking {
-					break
+					return nil
 				}
 				select {
 				case <-changes.Values:
@@ -185,6 +190,17 @@ func (f *Fetcher) Start() (err error) {
 				case <-f.torrent.Closed():
 					return errors.New("torrent closed during verification")
 				}
+			}
+		}
+		for i, known := range hashes {
+			if !known {
+				continue
+			}
+			if err := f.torrentDropCtx.Err(); err != nil {
+				return err
+			}
+			if err := check(i); err != nil {
+				return err
 			}
 		}
 		for i := range hashes {
@@ -539,16 +555,30 @@ func (f *Fetcher) finishDownload() (bool, error) {
 	for _, i := range f.meta.Opts.SelectFiles {
 		selected[i] = true
 	}
-	for i, file := range f.torrent.Files() {
-		if selected[i] {
-			continue
-		}
-		root, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
-		if err := removeUnselectedFile(f.meta.Opts.Path, root, name); err != nil {
-			return false, err
-		}
+	files := f.torrent.Files()
+	if len(selected) == len(files) {
+		return true, nil
 	}
-	return true, nil
+	remove := func() error {
+		for i, file := range files {
+			if selected[i] {
+				continue
+			}
+			root, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
+			if err := removeUnselectedFile(f.meta.Opts.Path, root, name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Changed in this fork: Windows does not remove a file that is still open.
+	var err error
+	if f.storage != nil {
+		err = f.storage.alone(remove)
+	} else {
+		err = remove()
+	}
+	return err == nil, err
 }
 
 // Match the file storage layout, including its NoName convention for rootless

@@ -64,8 +64,10 @@ jobs:
         timeout-minutes: 25
         shell: pwsh
         run: |
-          go test -tags nosqlite -timeout 20m ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
-          exit $LASTEXITCODE
+          go test -tags nosqlite -timeout 10m ./internal/protocol/http/ ./pkg/util/
+          $others = $LASTEXITCODE
+          go test -tags nosqlite -timeout 10m -v ./internal/protocol/bt/ # its log tells how much memory a large torrent takes
+          if ($LASTEXITCODE -ne 0 -or $others -ne 0) { exit 1 }
       - name: Door tests with the race detector
         if: ${{ !cancelled() && inputs.only_door }}
         timeout-minutes: 25
@@ -124,8 +126,13 @@ jobs:
         run: |
           go test -tags nosqlite ./pkg/door/ ./pkg/download/ ./pkg/api/ ./pkg/rest/
           $engine = $LASTEXITCODE
-          go test -tags nosqlite -run Door ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
+          go test -tags nosqlite -run Door ./internal/protocol/http/ ./pkg/util/
           if ($LASTEXITCODE -ne 0 -or $engine -ne 0) { exit 1 }
+      - name: Torrent tests
+        if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
+        timeout-minutes: 12
+        shell: pwsh
+        run: go test -tags nosqlite -timeout 10m -v ./internal/protocol/bt/
       - name: App tests
         if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
         shell: pwsh

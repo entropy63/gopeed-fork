@@ -20,6 +20,9 @@ changes here are under the same licence.
   works the same way.
 - A torrent setting, "Turn off seeding" (off by default): finished torrents stop uploading and do not seed
   again after a restart. Upload during a download stays on.
+- Torrent files are read and written the ordinary way instead of being mapped into memory. Checking and
+  seeding large torrents no longer fills the memory of the whole PC. After a start, at most four pieces are
+  checked at once over all torrents.
 - A switch in the side bar, "When all downloads finish": Sleep or Shut down (Windows only). One time only,
   after a 60 second countdown with Cancel. Paused downloads hold it up; failed ones and seeding do not.
 - A second, narrow named pipe lets the program Tether show and steer the downloads, for this Windows user on
