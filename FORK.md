@@ -26,7 +26,10 @@ changes here are under the same licence.
   this PC only. It knows a short list of actions (docs/tether-door.md), never tells a path, an address or a
   sign-in, and deletes only a download's own files, into the Recycle Bin. `"tetherDoor": false` in the
   settings closes it.
-- A name in a torrent, a file or an extension can no longer lead out of the download's folder.
+- A name in a torrent, a file or an extension can no longer lead out of the download's folder, and on Windows
+  a torrent with a name that means a device or a hidden part of a file is refused.
+- A damaged torrent, or anything else that breaks while a download starts, fails that download only and no
+  longer ends the program. Continuing a download does not wait for another one that is still connecting.
 
 ## Beside an official Gopeed
 

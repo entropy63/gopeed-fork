@@ -11,12 +11,16 @@ an address, a cookie, a header or a sign-in. The code is in `pkg/door`.
 | Name | `\\.\pipe\gopeed_custom_tether_<SID>`, with the SID of the Windows user in its usual text form (`S-1-5-21-…`) |
 | Kind | bytes, both ways, UTF-8 |
 | Who may open it | this Windows user, on this computer. Other computers are refused |
-| Callers at once | 8. When all places are taken, the caller that has been silent the longest is cut off |
+| Callers at once | 3. There are 4 places and one is kept free: a fourth caller gets in, and the one that has been silent the longest is cut off for it. A caller whose question is being worked on is not cut off |
 | There when | Gopeed Custom runs and the switch is on. It can appear up to a minute late if the name was taken |
 
 **Switch.** `"tetherDoor": false` in Gopeed's settings closes the pipe within about a second, also in the middle
 of a talk. Left out or `true` means open. When it is off there is no pipe: opening it fails with
-`ERROR_FILE_NOT_FOUND` (2), the same as when Gopeed does not run. The pipe itself cannot change the switch.
+`ERROR_FILE_NOT_FOUND` (2), the same as when Gopeed does not run. The pipe itself cannot change the switch, and
+Gopeed's window has no button for it. It goes through Gopeed's own interface: `GET /api/v1/config`, change
+`tetherDoor` in what came, and send the whole of it back with `PUT /api/v1/config`. Settings sent without
+`tetherDoor` leave the switch as it is.
+
 All places taken for a moment gives `ERROR_PIPE_BUSY` (231): wait a little and try again.
 
 **Is it the right program?** Any program of the same user could take the name first. So before the first question:
@@ -40,6 +44,9 @@ question at a time; use a second one if something should not wait.
 Every question has `do`. `n` is optional, a whole number the caller chooses; the answer repeats it (0 if left out,
 or if the question could not be read). A field that is not described here is refused with `bad-request`.
 
+`n` is a signed 64-bit number, `since` and `counter` are unsigned 64-bit numbers. Every other number fits in a
+signed 64-bit one. An optional field may also be sent as `null`, which is the same as leaving it out.
+
 Every answer has:
 
 | Field | |
@@ -60,10 +67,10 @@ new version, so ignore unknown ones. A field marked "or left out" is missing whe
 
 | What | Limit |
 |---|---|
-| A question | 6 MB (6,291,456 bytes). More: `too-large`, then the connection ends |
-| A link | 8 KB (8,192 bytes) |
-| A torrent file | 4 MB (4,194,304 bytes) before base64 |
-| A password | 1 KB (1,024 bytes) |
+| A question | 6 MB (6,291,456 bytes). More: `too-large` with `n` 0, then the connection ends |
+| A link | 8 KB (8,192 bytes). More: `too-large`, and the connection stays |
+| A torrent file | 4 MB (4,194,304 bytes) before base64. More: `too-large`, and the connection stays |
+| A password | 1 KB (1,024 bytes). More: `bad-request` |
 | An answer | 1 MB (1,048,576 bytes) with its line break |
 | A name in an answer | 1,024 bytes, cut between two characters |
 | Rows in one `list` answer | 200, changed and removed together |
@@ -86,6 +93,12 @@ action may still have happened: ask again after connecting.
 Names are whole in every alphabet, plain UTF-8, not escaped. Control characters are left out, `/` and `\` become `_`,
 and broken bytes become U+FFFD. Names come from strangers: show them as text, never as HTML. A name can be empty
 while a download does not know it yet.
+
+A name can also hold characters that turn the direction of writing (U+202A to U+202E, U+2066 to U+2069, U+200E,
+U+200F, U+061C). They are passed on as they are, because honest names use them too, but they can make a program look
+like a film on the screen, or turn the text around the name. Whoever shows a name has to neutralise them: remove
+them or show them as visible signs, and set every name apart from the text around it (for example between U+2068 and
+U+2069, or in an element of its own).
 
 ## A download (`row`)
 
@@ -133,8 +146,8 @@ answer; then only what changed comes.
 |---|---|
 | `run` | another text after every start of Gopeed |
 | `counter` | for the next question |
-| `full` | `true`: forget all rows known so far, this is a new start. It comes at the first question, after a restart of Gopeed, and after a very long pause |
-| `more` | `true`: ask again at once with the new `counter`, there is more |
+| `full` | `true`: forget all rows known so far, this is a new start. It comes at the first question, after a restart of Gopeed, and after a very long pause. While `counter` is still 0 (nothing has ever been in the list) it comes every time |
+| `more` | `true`: ask again at once with the new `counter`, there is more. The rest comes without `full` and belongs to the same start |
 | `rows` | downloads that are new or changed. Each replaces the one with the same `id` |
 | `gone` | ids that are not in the list any more. An id the caller never knew may be among them |
 | `finished` | how many finished downloads there are |
@@ -173,9 +186,13 @@ All three answer with the `row` as it is afterwards.
 |---|---|
 | `pause` | `downloading` or `waiting`. On `paused` it does nothing and is `ok`. On a `finished` torrent with `uploading` it ends the upload for good |
 | `go-on` | `paused` or `waiting`. On `downloading` it does nothing and is `ok`. If too many run, another one waits instead |
-| `try-again` | `failed`. On `downloading` it does nothing and is `ok` |
+| `try-again` | `failed`. On `downloading` it does nothing and is `ok`. If too many run, another one waits instead |
 
 Anything else is `wrong-state`. A torrent or magnet that is still looking for its content can take until then to stop.
+
+A download that has only just been started, waits for its server, looks for its content or checks its files cannot
+be made to wait. If only such ones could make room, `go-on` and `try-again` leave them alone and one more runs than
+Gopeed's limit. Nothing further starts by itself until there are fewer than the limit again.
 
 ### `remove`: off the list, the file stays
 
@@ -200,12 +217,20 @@ Only for `finished`, and not while it unpacks (`busy`).
 Recycle Bin and are never deleted for good. Only files that belong to this download are touched. Files that were
 unpacked from it are not among them.
 
+Two kinds of files stay although they have the right name. `cancel` leaves the files of a torrent that were on the disk
+already when it started for the first time (`there-before`); for torrents started by an older version this is not known.
+`remove-file` leaves a file that does not have the size any more that it had when it finished (`other-file`): something
+else has taken its place, or somebody has changed it. For video streams the size is not known exactly, so it is not
+compared.
+
+If the same download is removed twice at the same moment, one gets the answer above and the other `no-such`.
+
 | Field | |
 |---|---|
 | `moved` | files that are in the Recycle Bin now. 0 is normal for one that had not begun |
 | `stayed` | files that are still on the disk |
 | `why` | why, for the first that stayed; left out if none did |
-| `folderStays` | `true` if the download's folder is still there because something else is in it, or because files stayed |
+| `folderStays` | `true` if the download has a folder of its own and it is still there, because something else is in it or because files stayed. Always `false` for a single file without such a folder |
 
 With `ok` the download is off the list in every case, also when files stayed.
 
@@ -220,7 +245,13 @@ With `ok` the download is off the list in every case, also when files stayed.
 
 Exactly one of `link` and `torrent`. `link` is a web address (`http`, `https`) or a magnet link with a `btih` or `btmh`
 topic; anything else is `bad-link`. `torrent` is the content of a `.torrent` file as base64 (the standard
-alphabet, with `=`). Nothing is downloaded yet. The answer comes at once; ask `look-result` for what was found.
+alphabet, with `=`). The answer comes at once; ask `look-result` for what was found. Something that is no torrent at
+all is refused here with `bad-torrent`; a damaged one shows itself in `look-result`, as `failed` with the same code.
+
+Nothing is fetched in advance. Of a link only the beginning of the server's answer is read. The connection stays
+open unread, so that a link that works only once can still be downloaded; that is why a look should be stopped
+or used soon. For a video stream (HLS) its list of parts is read, and their sizes are asked for. A magnet fetches the
+list of its files, no more.
 
 ### `look-result`
 
@@ -231,24 +262,25 @@ alphabet, with `=`). Nothing is downloaded yet. The answer comes at once; ask `l
 {"v":1,"n":12,"ok":true,"state":"ready","name":"مسلسل","size":1468006400,"torrent":true,"count":2,"page":1,"pages":1,"files":[{"n":0,"name":"الحلقة 1.mkv","folder":"Season 1","size":734003200},{"n":1,"name":"الحلقة 2.mkv","folder":"Season 1","size":734003200}],"folders":[{"n":0,"name":"Downloads"},{"n":1,"name":"Films"}]}
 ```
 
-Ask about once a second while it is `looking`. `page` counts from 1 and may be left out for the first page of files.
+Ask about once a second while it is `looking`, and at least every minute while the user looks at the result.
+`page` counts from 1 and may be left out for the first page of files.
 
 | Field, when `ready` | |
 |---|---|
-| `name` | |
+| `name` | left out if there is none |
 | `size` | bytes of all files, or left out while unknown |
 | `torrent` | `true`, or left out |
 | `webPage` | `true` if the server sent a web page, or left out. Often it is a sign-in page and not the file |
 | `count` | how many files there are |
 | `page`, `pages` | |
-| `files` | up to 100: `n` is the number to download it by, from 0; `name`; `folder` is the last folder it is in, or left out; `size` or left out |
-| `folders` | where it can go: `n` and the folder's own name. 0 is Gopeed's download folder, then up to 5 used last |
+| `files` | up to 100: `n` is the number to download it by, from 0; `name`; `folder` is the last folder it is in, or left out; `size` or left out. On a page beyond the last, `files` is left out |
+| `folders` | where it can go: `n` and the folder's own name. First comes Gopeed's download folder, then up to 5 used last. If Gopeed has no download folder set, or is not allowed to use it, number 0 is one of the others. Left out if there is none at all; then nothing can be downloaded from here until one is set in Gopeed |
 
-How long it lasts: a look nobody asks about for 2 minutes is given up and forgotten. After 10 minutes of looking it is
-`failed`: a magnet or torrent with `nobody-found`, a link with `timeout`. A result is kept for 10 minutes after it was last
-asked for. All are forgotten when the pipe closes; a dropped connection alone changes nothing. A look that is
-forgotten answers `no-such-look`. A server that refuses is asked again a few times, so even a link that leads nowhere can
-take about 15 seconds.
+How long it lasts: a look nobody asks about for 2 minutes is forgotten, whether it is still looking, failed or has found
+something. Every `look-result`, and every `download` that is refused, starts the 2 minutes again. After 10 minutes of
+looking it is `failed`: a magnet or torrent with `nobody-found`, a link with `timeout`. All are forgotten when the pipe
+closes; a dropped connection alone changes nothing. A look that is forgotten answers `no-such-look`. A server that
+refuses is asked again a few times, so even a link that leads nowhere can take about 15 seconds.
 
 ### `look-stop`
 
@@ -266,9 +298,11 @@ Gives up looking, or gives back what was found. Do this when the user cancels, a
 {"v":1,"n":14,"ok":true,"ids":["V1StGXR8_Z5jdHi6B-myT"]}
 ```
 
-`folder` is a number from `folders` and always needed. `files` are numbers from `files`, each once, in any order; left out it
-means all. An empty list is `bad-files`. The answer has the `ids` of the new downloads, nearly always one. After that the look
-is used up. If it fails, the look stays and can be tried again.
+`folder` is a number from `folders` and always needed. `files` are numbers from `files`, each once, in any order; left out or
+`null` it means all. An empty list is `bad-files`. The answer has the `ids` of the new downloads, nearly always one: an
+extension of Gopeed can find several files that each become a download. If some of those could not be added, `missing`
+says how many (left out if none), and the others are in the list. After that the look is used up. If nothing could be
+added the action is refused, and the look stays and can be tried again.
 
 While it is not ready the answer is `not-ready`; if it failed, the reason why.
 
@@ -285,8 +319,8 @@ unpacked. The answer comes when it has begun; `unpack` in the row tells how it g
 
 `password` is optional. Without one that is needed the answer is `needs-password`, with a wrong one
 `wrong-password`: ask the user and send it again. It is not kept. Other answers: `wrong-state` (not finished
-downloading), `busy` (already unpacking), `no-archive`, `missing`, `not-finished` (a part of the archive is another
-download that still runs), `unsupported`, `damaged`.
+downloading), `busy` (already unpacking, also when two ask at the same moment: one of them gets it), `no-archive`,
+`missing`, `not-finished` (a part of the archive is another download that still runs), `unsupported`, `damaged`.
 
 ### `after`: when all downloads finish
 
@@ -296,7 +330,7 @@ download that still runs), `unsupported`, `damaged`.
 ```
 
 `action` is `nothing`, `sleep` or `shutdown`. `nothing` switches it off and also cancels a countdown that runs. Sending
-`sleep` or `shutdown` during a countdown starts over.
+`sleep` or `shutdown` during a countdown takes the new choice and starts 60 new seconds at once.
 
 | Field | |
 |---|---|
@@ -334,7 +368,8 @@ stays `waiting`.
 
 ### Why a download, a look or an unpacking failed
 
-They come in `why`, and also as the `code` of a refused action.
+They come in `why`, and also as the `code` of a refused action. A look can also have failed with `bad-torrent` from
+the table above.
 
 | Code | Text |
 |---|---|
@@ -353,6 +388,7 @@ They come in `why`, and also as the `code` of a refused action.
 | `no-access` | The PC is not allowed to write to this folder. |
 | `missing` | A file or folder is not there any more. |
 | `unsafe-name` | A name in it leads out of its folder, so it was refused. |
+| `bad-name` | Windows cannot store a file that is called like one in this download. |
 | `already-there` | This torrent is already in the list. |
 | `unsupported` | This is not supported. |
 | `needs-password` | The archive needs a password. |
@@ -374,3 +410,5 @@ Only in the `why` of `remove-file` and `cancel`.
 | `shared` | Another download in the list has the same files, so they were kept. |
 | `finished` | The download finished just before, so its files were kept. |
 | `wrong-name` | The files are not where they belong, so nothing was touched. |
+| `there-before` | These files were there before the download, so they were kept. |
+| `other-file` | The file has changed since it was downloaded, so it was kept. |
