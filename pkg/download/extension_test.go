@@ -411,8 +411,7 @@ func TestDownloader_Extension_BlobRangeFetchDrainedStreamReportsEarlyProgress(t 
 	}))
 	defer server.Close()
 
-	setupDownloader(func(downloader *Downloader) {
-		downloader.cfg.RefreshInterval = 50
+	setupDownloaderEvery(50, func(downloader *Downloader) {
 		if _, err := downloader.InstallExtensionByFolder("./testdata/extensions/blob_stream_bridge", false); err != nil {
 			t.Fatal(err)
 		}
@@ -710,7 +709,7 @@ func TestDownloader_Extension_BlobResumeAfterRestartViaOnError(t *testing.T) {
 		if task == nil {
 			t.Fatal("task not found")
 		}
-		partialSize = task.Progress.Downloaded
+		partialSize = taskDownloaded(task)
 		if partialSize > 0 && partialSize < int64(len(payload)) {
 			break
 		}
@@ -784,24 +783,27 @@ func TestDownloader_Extension_BlobResumeAfterRestartViaOnError(t *testing.T) {
 	// Wait for the HTTP fetcher's normal retry policy to exhaust before onError
 	// rebuilds the capability URL.
 	deadline = time.Now().Add(15 * time.Second)
+	var req *base.Request
 	for time.Now().Before(deadline) {
 		task = downloader.GetTask(id)
 		if task == nil {
 			t.Fatal("restored task not found after continue")
 		}
-		if task.Meta != nil && task.Meta.Req != nil && task.Meta.Req.Labels["started"] != "" {
+		// The extension sets the URL first and one of these labels last.
+		req = downloader.TaskMeta(task).Req
+		if req.Labels["rebuilt"] != "" || req.Labels["rebuildError"] != "" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if task == nil || task.Meta == nil || task.Meta.Req == nil || task.Meta.Req.Labels["started"] == "" {
-		t.Fatalf("expected onError recovery to run, labels=%#v old=%q current=%q", task.Meta.Req.Labels, oldURL, task.Meta.Req.URL)
+	if req == nil || req.Labels["started"] == "" {
+		t.Fatalf("expected onError recovery to run, request=%+v old=%q", req, oldURL)
 	}
-	if task.Meta.Req.Labels["rebuilt"] != "true" {
-		t.Fatalf("expected onError recovery to rebuild blob URL, labels=%#v old=%q current=%q rebuildError=%q", task.Meta.Req.Labels, oldURL, task.Meta.Req.URL, task.Meta.Req.Labels["rebuildError"])
+	if req.Labels["rebuilt"] != "true" {
+		t.Fatalf("expected onError recovery to rebuild blob URL, labels=%#v old=%q current=%q rebuildError=%q", req.Labels, oldURL, req.URL, req.Labels["rebuildError"])
 	}
-	if task.Meta.Req.URL == oldURL {
-		t.Fatalf("expected onError recovery to rebuild blob URL, old=%q current=%q labels=%#v", oldURL, task.Meta.Req.URL, task.Meta.Req.Labels)
+	if req.URL == oldURL {
+		t.Fatalf("expected onError recovery to rebuild blob URL, old=%q current=%q labels=%#v", oldURL, req.URL, req.Labels)
 	}
 
 	waitForTaskStatus(t, downloader, id, base.DownloadStatusDone, 15*time.Second)
@@ -1875,6 +1877,11 @@ func (p *capturingRuntimeWebViewPage) Close() error {
 }
 
 func setupDownloader(fn func(downloader *Downloader)) {
+	setupDownloaderEvery(0, fn)
+}
+
+// setupDownloaderEvery takes how often the progress is refreshed, in ms. 0 is the default.
+func setupDownloaderEvery(refreshInterval int, fn func(downloader *Downloader)) {
 	storageDir, err := os.MkdirTemp("", "gopeed-test-storage-")
 	if err != nil {
 		panic(err)
@@ -1885,7 +1892,8 @@ func setupDownloader(fn func(downloader *Downloader)) {
 		panic(err)
 	}
 	downloader := NewDownloader(&DownloaderConfig{
-		StorageDir: storageDir,
+		StorageDir:      storageDir,
+		RefreshInterval: refreshInterval,
 	})
 	if err := downloader.Setup(); err != nil {
 		_ = os.RemoveAll(storageDir)
@@ -1962,13 +1970,24 @@ func requireEarlyProgressWindow(t *testing.T, earlyTimeout, upstreamDuration tim
 	}
 }
 
+func taskDownloaded(task *Task) int64 {
+	task.statusLock.Lock()
+	defer task.statusLock.Unlock()
+	if task.Progress == nil {
+		return 0
+	}
+	return task.Progress.Downloaded
+}
+
 func waitForTaskDownloadedBetween(t *testing.T, downloader *Downloader, id string, min, max int64, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		task := downloader.GetTask(id)
-		if task != nil && task.Progress != nil && task.Progress.Downloaded >= min && task.Progress.Downloaded <= max {
-			return
+		if task != nil {
+			if downloaded := taskDownloaded(task); downloaded >= min && downloaded <= max {
+				return
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1976,11 +1995,7 @@ func waitForTaskDownloadedBetween(t *testing.T, downloader *Downloader, id strin
 	if task == nil {
 		t.Fatalf("timeout waiting for task %s downloaded between %d and %d: task not found", id, min, max)
 	}
-	downloaded := int64(0)
-	if task.Progress != nil {
-		downloaded = task.Progress.Downloaded
-	}
-	t.Fatalf("timeout waiting for task %s downloaded between %d and %d: got %d status=%s", id, min, max, downloaded, task.Status)
+	t.Fatalf("timeout waiting for task %s downloaded between %d and %d: got %d status=%s", id, min, max, taskDownloaded(task), downloader.taskStatus(task))
 }
 
 func waitForTaskTerminal(t *testing.T, downloader *Downloader, id string, timeout time.Duration) {
@@ -2002,7 +2017,7 @@ func waitForTaskTerminal(t *testing.T, downloader *Downloader, id string, timeou
 	for time.Now().Before(deadline) {
 		task := downloader.GetTask(id)
 		if task != nil {
-			switch task.Status {
+			switch downloader.taskStatus(task) {
 			case base.DownloadStatusDone:
 				return
 			case base.DownloadStatusError:

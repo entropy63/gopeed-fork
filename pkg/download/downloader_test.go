@@ -30,6 +30,13 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/util"
 )
 
+// setTasks replaces the list of tasks, which the goroutines of the engine go through.
+func setTasks(d *Downloader, tasks ...*Task) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	d.tasks = tasks
+}
+
 type generationTestManager struct {
 	starts         atomic.Int32
 	pauses         atomic.Int32
@@ -925,13 +932,13 @@ func TestDownloader_CreateNotInWhite(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if task.Status == base.DownloadStatusError {
+		if downloader.taskStatus(task) == base.DownloadStatusError {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if task.Status != base.DownloadStatusError {
-		t.Fatalf("task status = %q, want the task to be rejected by the allowlist", task.Status)
+	if status := downloader.taskStatus(task); status != base.DownloadStatusError {
+		t.Fatalf("task status = %q, want the task to be rejected by the allowlist", status)
 	}
 }
 
@@ -3277,7 +3284,7 @@ func TestDownloader_CheckAllMultiPartTasksDone(t *testing.T) {
 	}
 	initTask(task2)
 
-	downloader.tasks = []*Task{task1, task2}
+	setTasks(downloader, task1, task2)
 
 	// All tasks are done
 	basePath := filepath.Join(tempDir, baseName)
@@ -3358,7 +3365,7 @@ func TestDownloader_TryClaimMultiPartExtraction(t *testing.T) {
 	}
 	initTask(task2)
 
-	downloader.tasks = []*Task{task1, task2}
+	setTasks(downloader, task1, task2)
 
 	// Task1 should be able to claim extraction (no one has claimed yet)
 	if !downloader.tryClaimMultiPartExtraction(task1, fullBaseName) {
@@ -3570,7 +3577,7 @@ func TestDownloader_UpdateMultiPartTasksStatus(t *testing.T) {
 	}
 	initTask(unrelatedTask)
 
-	downloader.tasks = []*Task{sourceTask, relatedTask, unrelatedTask}
+	setTasks(downloader, sourceTask, relatedTask, unrelatedTask)
 
 	// Test successful extraction
 	downloader.updateMultiPartTasksStatus(sourceTask, nil)
@@ -3625,7 +3632,7 @@ func TestDownloader_UpdateMultiPartTasksStatus_WithError(t *testing.T) {
 	}
 	initTask(relatedTask)
 
-	downloader.tasks = []*Task{sourceTask, relatedTask}
+	setTasks(downloader, sourceTask, relatedTask)
 
 	// Test failed extraction
 	downloader.updateMultiPartTasksStatus(sourceTask, fmt.Errorf("extraction failed"))
@@ -3664,7 +3671,7 @@ func TestDownloader_UpdateMultiPartTasksStatus_NoBaseName(t *testing.T) {
 	}
 	initTask(task)
 
-	downloader.tasks = []*Task{task}
+	setTasks(downloader, task)
 
 	// Should not panic or error
 	downloader.updateMultiPartTasksStatus(task, nil)
@@ -3700,7 +3707,7 @@ func TestDownloader_CheckMultiPartArchiveReady(t *testing.T) {
 		Progress: &Progress{},
 	}
 	initTask(task)
-	downloader.tasks = []*Task{task}
+	setTasks(downloader, task)
 
 	partInfo := getArchivePartInfo(filePath)
 	ready, missing := downloader.checkMultiPartArchiveReady(filePath, tempDir, partInfo)
@@ -3784,11 +3791,12 @@ func TestDownloader_AutoTorrent(t *testing.T) {
 	// Track created tasks
 	btTaskCreated := make(chan struct{}, 1)
 	var originalTaskId string
+	var original atomic.Pointer[string] // the same for the listener, which runs beside the test
 
 	downloader.Listener(func(event *Event) {
 		if event.Key == EventKeyStart {
 			// A new task started - if it's not the original, it's the BT task
-			if event.Task != nil && event.Task.ID != originalTaskId && originalTaskId != "" {
+			if known := original.Load(); known != nil && event.Task != nil && event.Task.ID != *known {
 				select {
 				case btTaskCreated <- struct{}{}:
 				default:
@@ -3816,6 +3824,7 @@ func TestDownloader_AutoTorrent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	original.Store(&originalTaskId)
 	t.Logf("Original task ID: %s", originalTaskId)
 
 	// Wait for BT task to be created (with timeout)
@@ -3872,13 +3881,14 @@ func TestDownloader_AutoTorrentWithDelete(t *testing.T) {
 
 	// Track task events
 	var originalTaskId string
+	var original atomic.Pointer[string] // the same for the listener, which runs beside the test
 	originalTaskDeleted := make(chan struct{}, 1)
 	btTaskCreated := make(chan struct{}, 1)
 
 	downloader.Listener(func(event *Event) {
 		if event.Key == EventKeyStart {
 			// BT task was created and started
-			if event.Task != nil && event.Task.ID != originalTaskId && originalTaskId != "" {
+			if known := original.Load(); known != nil && event.Task != nil && event.Task.ID != *known {
 				select {
 				case btTaskCreated <- struct{}{}:
 				default:
@@ -3887,7 +3897,7 @@ func TestDownloader_AutoTorrentWithDelete(t *testing.T) {
 		}
 		if event.Key == EventKeyDelete {
 			// Check if the deleted task is the original torrent task
-			if event.Task != nil && event.Task.ID == originalTaskId {
+			if known := original.Load(); known != nil && event.Task != nil && event.Task.ID == *known {
 				select {
 				case originalTaskDeleted <- struct{}{}:
 				default:
@@ -3916,6 +3926,7 @@ func TestDownloader_AutoTorrentWithDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	original.Store(&originalTaskId)
 	t.Logf("Original task ID: %s", originalTaskId)
 
 	// Wait for original task to be deleted (this happens after BT task is created)

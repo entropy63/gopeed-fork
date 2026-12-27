@@ -301,7 +301,7 @@ func TestDownloadDir(t *testing.T) {
 	resolveTask(t, f, ftpURL(srv, "ftp", "", "pub/tree"), &pftp.OptsExtra{Connections: 2})
 	startAndWait(t, f)
 	root := f.Meta().FolderPath()
-	if root != filepath.Join(f.Meta().Opts.Path, "tree") {
+	if filepath.Clean(root) != filepath.Join(f.Meta().Opts.Path, "tree") {
 		t.Fatalf("folder path %q", root)
 	}
 	for rel, sum := range want {

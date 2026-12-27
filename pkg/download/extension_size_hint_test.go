@@ -50,7 +50,7 @@ func TestExtensionFileSizeIsAdvisory(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				waitForTaskTerminal(t, d, id, 30*time.Second)
+				waitForTaskTerminal(t, d, id, 2*time.Minute) // merging takes long with the race detector
 				body, err := os.ReadFile(filepath.Join(output, "output.bin"))
 				if err != nil {
 					t.Fatal(err)
