@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,7 +74,9 @@ func (d *Downloader) InstallExtensionByFolder(path string, devMode bool) (*Exten
 		ext.CreatedAt = time.Now()
 		ext.UpdatedAt = ext.CreatedAt
 		installedExt = ext
+		d.extensionsLock.Lock()
 		d.extensions = append(d.extensions, installedExt)
+		d.extensionsLock.Unlock()
 	} else {
 		installedExt.update(ext)
 	}
@@ -163,12 +166,9 @@ func (d *Downloader) DeleteExtension(identity string) error {
 		}
 	}
 	// remove from extensions
-	for i, e := range d.extensions {
-		if e.Identity == identity {
-			d.extensions = append(d.extensions[:i], d.extensions[i+1:]...)
-			break
-		}
-	}
+	d.extensionsLock.Lock()
+	d.extensions = slices.DeleteFunc(slices.Clone(d.extensions), func(e *Extension) bool { return e.Identity == identity })
+	d.extensionsLock.Unlock()
 	if err = d.storage.Delete(bucketExtension, identity); err != nil {
 		return err
 	}
@@ -179,6 +179,14 @@ func (d *Downloader) DeleteExtension(identity string) error {
 }
 
 func (d *Downloader) GetExtensions() []*Extension {
+	return d.extensionList()
+}
+
+// extensionList returns the extensions for reading. Installing only adds behind what was
+// returned here, and deleting makes a new list. Added in this fork.
+func (d *Downloader) extensionList() []*Extension {
+	d.extensionsLock.RLock()
+	defer d.extensionsLock.RUnlock()
 	return d.extensions
 }
 
@@ -191,7 +199,7 @@ func (d *Downloader) GetExtension(identity string) (*Extension, error) {
 }
 
 func (d *Downloader) getExtension(identity string) *Extension {
-	for _, ext := range d.extensions {
+	for _, ext := range d.extensionList() {
 		if ext.Identity == identity {
 			return ext
 		}
@@ -379,7 +387,7 @@ func doTrigger[T any](d *Downloader, event ActivationEvent, req *base.Request, c
 		Events: make(InstanceEvents),
 	}
 	var err error
-	for _, ext := range d.extensions {
+	for _, ext := range d.extensionList() {
 		if ext.Disabled {
 			continue
 		}

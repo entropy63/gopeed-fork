@@ -54,6 +54,21 @@ func (d *Downloader) handleUnpacked(task *Task, result *unpackResult, err error,
 	}
 }
 
+// files is taskFiles for a download that others may be changing. One that is being prepared
+// for its first start right now has none yet.
+func (t *Task) files() []string {
+	free := t.lock.TryLock() // its holder may wait for a server
+	if free {
+		defer t.lock.Unlock()
+	}
+	t.statusLock.Lock()
+	defer t.statusLock.Unlock()
+	if !free && t.NeedsPreparation {
+		return nil
+	}
+	return taskFiles(t)
+}
+
 // taskFiles lists the files a download was asked for.
 func taskFiles(task *Task) []string {
 	meta := task.Meta
@@ -82,7 +97,7 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 	unfinished := map[string]bool{}
 	for _, task := range d.GetTasks() {
 		if d.taskStatus(task) != base.DownloadStatusDone {
-			for _, file := range taskFiles(task) {
+			for _, file := range task.files() {
 				unfinished[file] = true
 			}
 		}
@@ -101,7 +116,7 @@ func (d *Downloader) Unpack(req *UnpackRequest) (int, error) {
 		if task.isUnpacking() {
 			return 0, ErrUnpackBusy
 		}
-		for _, file := range taskFiles(task) {
+		for _, file := range task.files() {
 			first, ok := firstVolume(file)
 			if !ok {
 				continue

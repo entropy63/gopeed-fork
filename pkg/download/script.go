@@ -141,7 +141,7 @@ func (d *Downloader) triggerScripts(event ScriptEvent, task *Task, err error) {
 		Event: event,
 		Time:  time.Now().UnixMilli(),
 		Payload: &ScriptPayload{
-			Task:     task.clone(),
+			Task:     task.snapshot(),
 			TaskName: task.Name(),
 		},
 	}

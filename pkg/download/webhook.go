@@ -138,7 +138,7 @@ func (d *Downloader) triggerWebhooks(event WebhookEvent, task *Task, err error) 
 		Event: event,
 		Time:  time.Now().UnixMilli(),
 		Payload: &WebhookPayload{
-			Task: task.clone(),
+			Task: task.snapshot(),
 		},
 	}
 

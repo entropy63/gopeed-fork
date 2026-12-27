@@ -16,6 +16,7 @@ import (
 
 	"github.com/GopeedLab/gopeed/internal/fetcher"
 	"github.com/GopeedLab/gopeed/pkg/base"
+	"github.com/GopeedLab/gopeed/pkg/util"
 )
 
 var (
@@ -100,8 +101,16 @@ func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error)
 	}
 
 	// From here on nothing of this download starts again, so its names are final.
+	// Before its first start it has no files, and its metadata may still be written to by the
+	// look for its content, which only just hears that it is over.
 	task.statusLock.Lock()
-	snapshot := task.clone()
+	snapshot := &Task{
+		Protocol: task.Protocol, Status: task.Status,
+		NeedsPreparation: task.NeedsPreparation, FilesBefore: slices.Clone(task.FilesBefore),
+	}
+	if !task.NeedsPreparation {
+		snapshot.Meta = util.DeepClone(task.Meta)
+	}
 	task.statusLock.Unlock()
 	removed := &Removed{}
 	own, err := filesOf(snapshot)
@@ -263,7 +272,7 @@ func (d *Downloader) recycleOwn(own *ownFiles, removed *Removed, notOurs func(ow
 		other := &Task{Protocol: task.Protocol}
 		task.statusLock.Lock()
 		other.NeedsPreparation = task.NeedsPreparation
-		if task.Meta != nil {
+		if !task.NeedsPreparation && task.Meta != nil {
 			other.Meta = &fetcher.FetcherMeta{Res: task.Meta.Res, Opts: task.Meta.Opts}
 		}
 		task.statusLock.Unlock()

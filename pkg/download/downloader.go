@@ -128,14 +128,14 @@ type Downloader struct {
 	creatingGroups map[string]struct{}
 	deletingTasks  map[string]*Task
 	watchedTasks   sync.Map
-	listener       Listener
+	listener       atomic.Pointer[Listener]
 
 	// The order in which locks are taken (written down in this fork). Whoever holds one may
 	// only take those further down:
 	//
 	//	d.lock (the list and the queue), task.lock, task.lifetime.mu, task.statusLock
 	//	d.configLock (one change of the settings at a time, also while they are stored)
-	//	d.settingsLock (nothing at all is done while it is held)
+	//	d.settingsLock, d.extensionsLock (nothing at all is done while they are held)
 	//
 	// With d.lock held the lock of a task is only tried, never waited for: it can be in use
 	// for as long as a server takes to answer. For the same reason d.configLock, which is
@@ -143,6 +143,7 @@ type Downloader struct {
 	lock               *sync.Mutex
 	configLock         *sync.RWMutex
 	settingsLock       sync.RWMutex // added in this fork, see settings
+	extensionsLock     sync.RWMutex // added in this fork, see extensionList
 	fetcherMapLock     *sync.RWMutex
 	checkDuplicateLock *sync.Mutex
 	closed             atomic.Bool
@@ -1203,7 +1204,7 @@ func (d *Downloader) pauseAll() (err error) {
 		d.waitTasks = d.waitTasks[:0]
 	}()
 
-	for _, task := range d.tasks {
+	for _, task := range d.GetTasks() {
 		if err = d.doPause(task); err != nil {
 			return
 		}
@@ -1470,7 +1471,7 @@ func (d *Downloader) deleteTasks(filter *TaskFilter, force bool) ([]*Task, error
 	for _, task := range tasks {
 		if err := d.doDelete(task, force); err != nil {
 			// Deletion can fail after removing bucketTask. Keep recovery durable.
-			if saveErr := d.putTaskRecord(task, task.clone()); saveErr != nil {
+			if saveErr := d.putTaskRecord(task, task.snapshot()); saveErr != nil {
 				d.Logger.Error().Err(saveErr).Msg("restore failed task deletion failed")
 				if firstErr == nil {
 					firstErr = saveErr
@@ -1883,8 +1884,12 @@ func (d *Downloader) Clear() error {
 			return err
 		}
 	}
+	d.lock.Lock()
 	d.tasks = make([]*Task, 0)
+	d.lock.Unlock()
+	d.extensionsLock.Lock()
 	d.extensions = make([]*Extension, 0)
+	d.extensionsLock.Unlock()
 	if err := d.storage.Clear(); err != nil {
 		return err
 	}
@@ -1912,16 +1917,16 @@ func (s *protocolStateStore) Delete() error {
 }
 
 func (d *Downloader) Listener(fn Listener) {
-	d.listener = fn
+	d.listener.Store(&fn)
 }
 
 func (d *Downloader) emit(eventKey EventKey, task *Task, errs ...error) {
-	if d.listener != nil {
+	if listener := d.listener.Load(); listener != nil && *listener != nil {
 		var err error
 		if len(errs) > 0 {
 			err = errs[0]
 		}
-		d.listener(&Event{
+		(*listener)(&Event{
 			Key:  eventKey,
 			Task: task,
 			Err:  err,
@@ -1941,11 +1946,12 @@ func (d *Downloader) GetTask(id string) *Task {
 	return nil
 }
 
+// GetTasks returns a list of its own (changed in this fork): deleting moves the tasks in d.tasks.
 func (d *Downloader) GetTasks() []*Task {
 	d.lock.Lock()
 	defer d.lock.Unlock()
 
-	return d.tasks
+	return slices.Clone(d.tasks)
 }
 
 // GetTasksByFilter get tasks by filter, if filter is nil, return all tasks
@@ -1960,7 +1966,7 @@ func (d *Downloader) GetTasksByFilter(filter *TaskFilter) []*Task {
 // The caller holds d.lock.
 func (d *Downloader) getTasksByFilter(filter *TaskFilter) []*Task {
 	if filter == nil || filter.IsEmpty() {
-		return d.tasks
+		return slices.Clone(d.tasks) // changed in this fork, see GetTasks
 	}
 
 	idMatch := func(task *Task) bool {
@@ -2183,6 +2189,7 @@ func (d *Downloader) watch(task *Task, f fetcher.Fetcher) {
 	}
 	watcher := &taskWatcher{fetcher: f, done: make(chan struct{})}
 	d.watchedTasks.Store(task.ID, watcher)
+	uploading := task.Uploading
 	task.lock.Unlock()
 	defer func() {
 		d.watchedTasks.CompareAndDelete(task.ID, watcher)
@@ -2190,7 +2197,7 @@ func (d *Downloader) watch(task *Task, f fetcher.Fetcher) {
 	}()
 
 	// wait task upload done
-	if task.Uploading {
+	if uploading {
 		if uploader, ok := f.(fetcher.Uploader); ok {
 			go func() {
 				err := uploader.WaitUpload()
@@ -2427,7 +2434,7 @@ func (d *Downloader) handleOnErrorForFetcher(task *Task, err error, resetFetcher
 		d.Logger.Warn().Err(statsErr).Msgf("persist failed task stats failed, task id: %s", task.ID)
 	}
 	if d.taskStatus(task) == base.DownloadStatusError {
-		if persistErr := d.putTaskRecord(task, task.clone()); persistErr != nil {
+		if persistErr := d.putTaskRecord(task, task.snapshot()); persistErr != nil {
 			d.Logger.Error().Stack().Err(persistErr).Msgf("persist failed task failed, task id: %s", task.ID)
 		}
 	}
@@ -2713,25 +2720,32 @@ func (d *Downloader) prepareTask(task *Task) error {
 	// Save a candidate task before publishing its metadata. The fetcher keeps
 	// its resolved protocol state, so a failed save cannot change the live
 	// directory, name or preparation flag.
+	//
+	// Changed in this fork: a clone with what saving needs. A copy of the whole struct also
+	// read what is guarded by other locks, such as the lease a cancelled task gives back.
 	task.statusLock.Lock()
-	preparedTask := *task
+	preparedTask := task.clone()
+	generation := task.runGeneration
 	task.statusLock.Unlock()
+	preparedTask.statusLock = &sync.Mutex{}
+	preparedTask.fetcherManager = task.fetcherManager
+	preparedTask.fetcher = task.fetcher
 	preparedTask.Meta = &preparedMeta
 	preparedTask.NeedsPreparation = false
 	if !task.fetcherManager.AutoRename() { // added in this fork
-		preparedTask.FilesBefore = filesBefore(&preparedTask)
+		preparedTask.FilesBefore = filesBefore(preparedTask)
 	}
 	// The candidate save and publication are one operation with respect to
 	// deletion, which reads the live metadata to decide which files to remove.
 	task.lifetime.mu.Lock()
 	defer task.lifetime.mu.Unlock()
 	task.statusLock.Lock()
-	current := !task.lifetime.deleted.Load() && task.runGeneration == preparedTask.runGeneration
+	current := !task.lifetime.deleted.Load() && task.runGeneration == generation
 	task.statusLock.Unlock()
 	if !current {
 		return nil
 	}
-	if err := d.saveTaskLocked(&preparedTask); err != nil {
+	if err := d.saveTaskLocked(preparedTask); err != nil {
 		return err
 	}
 	task.statusLock.Lock()
@@ -2789,7 +2803,8 @@ func (d *Downloader) doStart(task *Task) (err error) {
 		if !d.taskIsRunningGeneration(task, generation) {
 			return nil
 		}
-		if task.fetcher != nil {
+		// Changed in this fork: usually it is the same object, which others may be reading.
+		if task.fetcher != nil && task.fetcher.Meta() != task.Meta {
 			task.fetcher.Meta().Req = task.Meta.Req
 			task.fetcher.Meta().Res = task.Meta.Res
 			task.fetcher.Meta().Opts = task.Meta.Opts
@@ -2991,7 +3006,7 @@ func (d *Downloader) runPauseHandlerLocked(task *Task, generation uint64, pauseF
 			return false, err
 		}
 	} else {
-		if err := d.putTaskRecord(task, task.clone()); err != nil {
+		if err := d.putTaskRecord(task, task.snapshot()); err != nil {
 			return false, err
 		}
 	}
@@ -3147,9 +3162,11 @@ func (d *Downloader) enqueueSingleExtraction(task *Task, downloadFilePath string
 // It ensures only ONE extraction job is queued when ALL parts are ready
 func (d *Downloader) enqueueMultiPartExtraction(task *Task, downloadFilePath string, partInfo ArchivePartInfo, opts *http.OptsExtra) {
 	// Set multi-part info on the task
+	task.statusLock.Lock()
 	task.Progress.MultiPartBaseName = partInfo.BaseName
 	task.Progress.MultiPartNumber = partInfo.PartNumber
 	task.Progress.MultiPartIsFirst = isFirstPart(downloadFilePath)
+	task.statusLock.Unlock()
 
 	// Check if all parts are downloaded
 	destDir := task.Meta.Opts.Path
@@ -3180,7 +3197,7 @@ func (d *Downloader) enqueueMultiPartExtraction(task *Task, downloadFilePath str
 
 	// This task claimed the extraction - status already set to queued in tryClaimMultiPartExtraction
 	d.emit(EventKeyProgress, task)
-	d.putTaskRecord(task, task.clone())
+	d.putTaskRecord(task, task.snapshot())
 
 	jobID := "multipart:" + fullBaseName
 	d.Logger.Info().Msgf("multi-part extraction queued, task id: %s, job id: %s", task.ID, jobID)
@@ -3234,7 +3251,7 @@ func (d *Downloader) checkAllMultiPartTasksDone(baseName string) (bool, []string
 
 	// Check if all related tasks are done
 	for _, task := range relatedTasks {
-		if task.Status != base.DownloadStatusDone {
+		if d.taskStatus(task) != base.DownloadStatusDone {
 			notDoneParts = append(notDoneParts, task.Meta.SingleFilepath())
 		}
 	}
@@ -3445,7 +3462,8 @@ func (d *Downloader) handleExtractionResult(task *Task, extractErr error, archiv
 
 // updateMultiPartTasksStatus updates the extraction status for all tasks that belong to the same multi-part archive
 func (d *Downloader) updateMultiPartTasksStatus(sourceTask *Task, extractErr error) {
-	if sourceTask.Progress.MultiPartBaseName == "" {
+	baseName := sourceTask.multiPartBaseName()
+	if baseName == "" {
 		return
 	}
 
@@ -3456,20 +3474,24 @@ func (d *Downloader) updateMultiPartTasksStatus(sourceTask *Task, extractErr err
 		progress = 0
 	}
 
-	d.lock.Lock()
-	defer d.lock.Unlock()
-
-	for _, task := range d.tasks {
+	// Changed in this fork: without d.lock, because changeProgress tells the listener.
+	for _, task := range d.GetTasks() {
 		if task.ID == sourceTask.ID {
 			continue
 		}
-		if task.Progress.MultiPartBaseName == sourceTask.Progress.MultiPartBaseName {
+		if task.multiPartBaseName() == baseName {
 			d.changeProgress(task, func(p *Progress) {
 				p.ExtractStatus = status
 				p.ExtractProgress = progress
 			})
 		}
 	}
+}
+
+func (t *Task) multiPartBaseName() string {
+	t.statusLock.Lock()
+	defer t.statusLock.Unlock()
+	return t.Progress.MultiPartBaseName
 }
 
 func initTask(task *Task) {

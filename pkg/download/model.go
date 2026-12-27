@@ -217,6 +217,15 @@ func (t *Task) clone() *Task {
 	return util.DeepClone(t)
 }
 
+// snapshot is a clone of a task that others may be changing. Added in this fork.
+func (t *Task) snapshot() *Task {
+	if t.statusLock != nil {
+		t.statusLock.Lock()
+		defer t.statusLock.Unlock()
+	}
+	return t.clone()
+}
+
 func (t *Task) updateSpeed(downloaded int64, usedTime float64) int64 {
 	return calcSpeed(&t.speedArr, downloaded, usedTime)
 }
