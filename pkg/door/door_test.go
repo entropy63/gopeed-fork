@@ -551,6 +551,26 @@ func lookAtTorrent(t *testing.T, door *Door, torrent string) (string, reply) {
 	return look, until(t, door, fmt.Sprintf(`{"do":"look-result","look":%q}`, look), func(got reply) bool { return got.State != "looking" })
 }
 
+// whenBegun returns what waits until a download has begun. Before that it has no folder and
+// no files of its own, although it is shown as downloading already.
+func whenBegun(t *testing.T, door *Door) func() {
+	t.Helper()
+	begun := make(chan struct{}, 8)
+	door.engine.Listener(func(event *download.Event) {
+		if event.Key == download.EventKeyStart {
+			begun <- struct{}{}
+		}
+	})
+	return func() {
+		t.Helper()
+		select {
+		case <-begun:
+		case <-time.After(20 * time.Second):
+			t.Fatal("it never began")
+		}
+	}
+}
+
 func TestDoorTorrent(t *testing.T) {
 	door, dir := testDoor(t)
 	var files [][]string
@@ -567,11 +587,13 @@ func TestDoorTorrent(t *testing.T) {
 	if len(second.Files) != 21 || second.Files[20].N != 120 || second.Files[20].Folder != "" {
 		t.Fatalf("%+v", second.Files)
 	}
+	begun := whenBegun(t, door)
 	id := wantOK(t, door, `{"do":"download","look":%q,"folder":0,"files":[120,1]}`, look).IDs[0]
 	listed := until(t, door, `{"do":"list"}`, func(got reply) bool { return rowIn(got, id) != nil && rowIn(got, id).State == "downloading" })
 	if one := rowIn(listed, id); one.Files != 2 || !one.Torrent || one.Name != "مسلسل" {
 		t.Fatalf("%+v", one)
 	}
+	begun()
 	mine := filepath.Join(dir, "مسلسل", "mine.txt")
 	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
 		t.Fatal(err)
@@ -835,19 +857,10 @@ func TestDoorCancelledTorrentLeavesAnOldFile(t *testing.T) {
 	if err := os.WriteFile(old, []byte("from before, longer than in the torrent"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	begun := make(chan struct{}, 1)
-	door.engine.Listener(func(event *download.Event) {
-		if event.Key == download.EventKeyStart {
-			begun <- struct{}{}
-		}
-	})
+	begun := whenBegun(t, door)
 	look, _ := lookAtTorrent(t, door, torrentOf(t, "film", []string{"a.txt"}, []string{"b.txt"}))
 	id := wantOK(t, door, `{"do":"download","look":%q,"folder":0}`, look).IDs[0]
-	select {
-	case <-begun:
-	case <-time.After(20 * time.Second):
-		t.Fatal("it never began")
-	}
+	begun()
 	got := wantOK(t, door, `{"do":"cancel","id":%q}`, id)
 	if got.Stayed < 1 || got.Why == nil || got.Why.Code != "there-before" || !got.FolderStays {
 		t.Fatalf("%+v, %+v", got, got.Why)
