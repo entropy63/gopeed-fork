@@ -2602,7 +2602,13 @@ func (f *Fetcher) Pause() error {
 	// the Resolve prefix before discarding its temporary file. The first
 	// connection was allocated after the earlier prefetch snapshot, so advance
 	// its range start to the final copied offset for a safe persisted resume.
-	if f.meta != nil && f.meta.Res != nil && f.meta.Res.Range && f.prefetchFile != nil {
+	//
+	// Without a target file nothing was started yet, so there is nowhere to copy the prefix to
+	// (changed in this fork: it counted as downloaded all the same).
+	f.fileMu.Lock()
+	hasTarget := f.file != nil
+	f.fileMu.Unlock()
+	if hasTarget && f.meta != nil && f.meta.Res != nil && f.meta.Res.Range && f.prefetchFile != nil {
 		f.resolveFallback.Store(false)
 		prefetched := f.stopPrefetchAndCopyData()
 		if prefetched > 0 {

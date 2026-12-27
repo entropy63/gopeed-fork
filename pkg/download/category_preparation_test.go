@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/GopeedLab/gopeed/pkg/base"
+	fhttp "github.com/GopeedLab/gopeed/pkg/protocol/http"
 	"github.com/GopeedLab/gopeed/pkg/util"
 )
 
@@ -92,6 +93,43 @@ func TestDownloader_PreparationSaveFailureCanRetry(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A download that failed before it began fetches nothing in the background and keeps no temporary
+// file. Added in this fork.
+func TestDownloader_FailedPreparationStopsFetchingAhead(t *testing.T) {
+	url := startCategoryFileServer(t, "setup.data", []byte("0123456789"))
+	tempDir, storageDir, downloadDir := t.TempDir(), t.TempDir(), t.TempDir()
+	storage := &failNextTaskPutStorage{Storage: NewBoltStorage(storageDir)}
+	downloader := NewDownloader(&DownloaderConfig{Storage: storage, StorageDir: storageDir, TempDir: tempDir})
+	if err := downloader.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { downloader.Close() })
+	failed := watchTaskError(t, downloader)
+	storage.fail.Store(true)
+	id, err := downloader.CreateDirect(&base.Request{URL: url}, &base.Options{Path: downloadDir, SkipAutoCategorize: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskError(t, failed)
+	if left, err := filepath.Glob(filepath.Join(tempDir, "gopeed-prefetch-*")); err != nil || len(left) != 0 {
+		t.Fatalf("still there: %v, %v", left, err)
+	}
+	stats := downloader.GetTask(id).fetcher.Stats().Snapshot.(*fhttp.Stats)
+	if len(stats.Connections) != 0 {
+		t.Errorf("%d bytes count as downloaded", stats.Connections[0].Downloaded)
+	}
+	// Continuing begins from nothing and is complete all the same.
+	done := watchTaskDone(t, downloader)
+	if err := downloader.Continue(&TaskFilter{IDs: []string{id}}); err != nil {
+		t.Fatal(err)
+	}
+	waitTaskDone(t, done)
+	data, err := os.ReadFile(filepath.Join(downloadDir, "setup.data"))
+	if err != nil || string(data) != "0123456789" {
+		t.Fatalf("downloaded content = %q, %v", data, err)
 	}
 }
 

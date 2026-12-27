@@ -2763,6 +2763,27 @@ func (d *Downloader) prepareTask(task *Task) error {
 	return nil
 }
 
+// prepareOrStop prepares the task. If that fails, the fetcher stops what it fetches in advance: a
+// failed download would go on with that in the background, and hold its temporary file open, which
+// Windows then cannot remove. The next start begins from nothing. The caller holds task.lock.
+// Added in this fork.
+func (d *Downloader) prepareOrStop(task *Task) error {
+	prepared := false
+	defer func() { // also if preparing breaks: doStart goes on after that
+		if prepared || task.fetcher == nil {
+			return
+		}
+		if err := task.fetcher.Pause(); err != nil {
+			d.Logger.Warn().Err(err).Msgf("stop the fetcher of a failed task failed, task id: %s", task.ID)
+		}
+	}()
+	if err := d.prepareTask(task); err != nil {
+		return err
+	}
+	prepared = true
+	return nil
+}
+
 func (d *Downloader) doStart(task *Task) (err error) {
 	var generation uint64
 	isReturn, err := d.statusMut(task, func() (isReturn bool, err error) {
@@ -2846,7 +2867,7 @@ func (d *Downloader) doStart(task *Task) (err error) {
 			// final name of the task. It runs for every task that has not
 			// been prepared yet, no matter whether the task waited in the
 			// queue, was paused or failed before.
-			if err := d.prepareTask(task); err != nil {
+			if err := d.prepareOrStop(task); err != nil {
 				return err
 			}
 		} else if _, err := d.initDownloadPathForTask(task.Meta.Opts.Path, task.group); err != nil {
