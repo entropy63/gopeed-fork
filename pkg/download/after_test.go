@@ -127,3 +127,25 @@ func TestAfterSwitch(t *testing.T) {
 		t.Fatalf("status %+v", s)
 	}
 }
+
+// Another choice during a countdown is about the same downloads, so it counts down as well,
+// from the start. It used to wait for a download that was already over.
+func TestDoorAnotherChoiceStartsTheCountdownAgain(t *testing.T) {
+	for name, idle := range map[string]int{"counting": 30, "just before it": 3} {
+		w := &afterWait{action: AfterSleep}
+		run(w, 0, 10, true)
+		run(w, 10, idle, false)
+		next := w.next(AfterShutDown)
+		if a, at := run(&next, 10+idle, 200, false); a != AfterShutDown || at < 10+idle+60 || at > 10+idle+63 {
+			t.Errorf("%s: %q at %d", name, a, at)
+		}
+	}
+	w := &afterWait{action: AfterSleep}
+	run(w, 0, 10, true)
+	run(w, 10, 30, false)
+	off := w.next(AfterNone)
+	again := off.next(AfterSleep)
+	if a, _ := run(&again, 40, 200, false); a != AfterNone {
+		t.Error("switched off and on again it must wait for new downloads")
+	}
+}

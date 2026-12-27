@@ -97,6 +97,16 @@ func (w *afterWait) tick(now time.Time, busy bool) AfterAction {
 	return AfterNone
 }
 
+// next is what a new choice starts with. Another action while a countdown was about to run,
+// or ran, still belongs to the same downloads: it gets the whole countdown again, instead of
+// waiting for downloads that are over already.
+func (w *afterWait) next(action AfterAction) afterWait {
+	if action == AfterNone || w.action == AfterNone {
+		return afterWait{action: action}
+	}
+	return afterWait{action: action, seenBusy: w.seenBusy, idleSince: w.idleSince}
+}
+
 type afterState struct {
 	lock    sync.Mutex
 	wait    afterWait
@@ -111,10 +121,8 @@ func (d *Downloader) downloadsBusy() (busy bool, paused int) {
 		switch d.taskStatus(task) {
 		case base.DownloadStatusError:
 		case base.DownloadStatusDone:
-			if task.Progress != nil {
-				if s := task.Progress.ExtractStatus; s == ExtractStatusQueued || s == ExtractStatusExtracting {
-					busy = true
-				}
+			if task.Progress != nil && task.isUnpacking() {
+				busy = true
 			}
 		case base.DownloadStatusPause:
 			busy = true
@@ -143,7 +151,7 @@ func (d *Downloader) SetAfter(action AfterAction) error {
 	d.after.lock.Lock()
 	defer d.after.lock.Unlock()
 	d.after.failed = ""
-	d.after.wait = afterWait{action: action}
+	d.after.wait = d.after.wait.next(action)
 	if action == AfterNone {
 		return nil
 	}
