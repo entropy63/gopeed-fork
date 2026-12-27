@@ -67,8 +67,10 @@ func TestDoorGoOnTakesItOutOfTheQueue(t *testing.T) {
 func TestDoorStopUploading(t *testing.T) {
 	d := newUnpackTestDownloader(t)
 	task := torrentTask(d, "bt", t.TempDir(), "Pack", nil, "a.mkv")
-	task.Uploading = true
-	task.Progress.UploadSpeed = 5
+	changeTask(task, func() {
+		task.Uploading = true
+		task.Progress.UploadSpeed = 5
+	})
 	if view, _ := d.View("bt"); !view.Uploading || view.UpSpeed != 5 || !view.Torrent {
 		t.Fatalf("%+v", view)
 	}
@@ -301,8 +303,10 @@ func TestDoorADamagedTorrentFailsOnlyThatDownload(t *testing.T) {
 func TestDoorViewWhileTheMetadataChanges(t *testing.T) {
 	d := newUnpackTestDownloader(t)
 	task := doneTask(d, "one", t.TempDir(), "", nil, "first.bin")
-	task.Status = base.DownloadStatusRunning
-	task.Meta.Res.Size = 7
+	changeTask(task, func() {
+		task.Status = base.DownloadStatusRunning
+		task.Meta.Res.Size = 7
+	})
 	if view, _ := d.View("one"); view.Name != "first.bin" || view.Size != 7 {
 		t.Fatalf("%+v", view)
 	}
@@ -323,6 +327,89 @@ func TestDoorViewWhileTheMetadataChanges(t *testing.T) {
 	task.lock.Unlock()
 	if view, _ := d.View("one"); view.Name != "second.bin" || view.Size != 199 {
 		t.Fatalf("%+v", view)
+	}
+}
+
+// The settings are saved in Gopeed's window while links are looked at and downloads start.
+// The race detector sees whether anything reads them while they change.
+func TestDoorSettingsChangeWhileDownloadsStart(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "a.bin", time.Time{}, strings.NewReader("content"))
+	}))
+	defer server.Close()
+	d := newUnpackTestDownloader(t)
+	quickRetries(t, d)
+	enough, over := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for n := 0; ; n++ {
+			select {
+			case <-enough:
+				over <- nil
+				return
+			default:
+			}
+			cfg, err := d.GetConfig()
+			if err == nil {
+				cfg.MaxRunning = 3 + n%2
+				err = d.PutConfig(cfg)
+			}
+			if err != nil {
+				over <- err
+				return
+			}
+		}
+	}()
+	dir := t.TempDir()
+	var ids []string
+	for i := range 10 {
+		found, err := d.LookWithID(fmt.Sprint("look", i), &base.Request{URL: fmt.Sprintf("%s/%d.bin", server.URL, i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, _, err := d.CreateFrom(found, dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, created...)
+	}
+	for _, id := range ids {
+		waitForStatus(t, d, id, base.DownloadStatusDone)
+	}
+	close(enough)
+	if err := <-over; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Downloads are removed while "when all finish" goes through the list.
+func TestDoorListIsReadWhileDownloadsAreRemoved(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	const count = 100
+	for i := range count {
+		doneTask(d, fmt.Sprint("one", i), dir, "", nil, "a.bin")
+	}
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		for i := range count {
+			if err := d.Delete(&TaskFilter{IDs: []string{fmt.Sprint("one", i)}}, false); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	for {
+		if busy, _ := d.downloadsBusy(); busy {
+			t.Error("busy although all are finished")
+		}
+		select {
+		case <-over:
+			if n := len(d.GetTasks()); n != 0 {
+				t.Fatalf("%d are left", n)
+			}
+			return
+		default:
+		}
 	}
 }
 

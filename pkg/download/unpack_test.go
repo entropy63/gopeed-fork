@@ -227,8 +227,27 @@ func TestSafeNames(t *testing.T) {
 func doneTask(d *Downloader, id, folder, name string, selected []int, files ...string) *Task {
 	task := newUnpackTestTask(id, folder, name, selected, files...)
 	task.Status = base.DownloadStatusDone
-	d.tasks = append(d.tasks, task)
+	addToList(d, task)
 	return task
+}
+
+// addToList shows a task to the engine, whose goroutines go through the list all the time.
+// From here on it may only be changed with changeTask.
+func addToList(d *Downloader, task *Task) {
+	task.known = task.look()
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	d.tasks = append(d.tasks, task)
+}
+
+// changeTask changes a task that is in the list already, under the locks the engine uses.
+func changeTask(task *Task, change func()) {
+	task.lock.Lock()
+	defer task.lock.Unlock()
+	task.statusLock.Lock()
+	defer task.statusLock.Unlock()
+	change()
+	task.known = task.look()
 }
 
 func TestUnpackAndDeleteTorrentSelection(t *testing.T) {
@@ -287,7 +306,7 @@ func TestUnpackRefusals(t *testing.T) {
 	dir := t.TempDir()
 	doneTask(d, "text", dir, "", nil, "notes.txt")
 	running := doneTask(d, "running", dir, "", nil, "half.zip")
-	running.Status = base.DownloadStatusRunning
+	changeTask(running, func() { running.Status = base.DownloadStatusRunning })
 	copyFixtures(t, dir, "aes.zip")
 	doneTask(d, "locked", dir, "", nil, "aes.zip")
 
@@ -334,11 +353,13 @@ func newUnpackTestTask(id, folder, name string, selected []int, files ...string)
 
 func waitForUnpack(t *testing.T, task *Task) {
 	t.Helper()
+	var status ExtractStatus
 	for i := 0; i < 500; i++ {
-		if s := task.Progress.ExtractStatus; s == ExtractStatusDone || s == ExtractStatusError {
+		changeTask(task, func() { status = task.Progress.ExtractStatus })
+		if status == ExtractStatusDone || status == ExtractStatusError {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("unpack did not finish, status %q", task.Progress.ExtractStatus)
+	t.Fatalf("unpack did not finish, status %q", status)
 }

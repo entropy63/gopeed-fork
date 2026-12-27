@@ -135,13 +135,13 @@ func TestDoorFailedDownloadSaysWhy(t *testing.T) {
 func TestDoorFailCodeIsKeptUntilItRunsAgain(t *testing.T) {
 	d := newUnpackTestDownloader(t)
 	task := doneTask(d, "one", t.TempDir(), "", nil, "a.bin")
-	task.Status = base.DownloadStatusRunning
+	changeTask(task, func() { task.Status = base.DownloadStatusRunning })
 	d.doOnError(task, enginehttp.NewRequestError(404))
 	var stored Task
 	if ok, err := d.storage.Get(bucketTask, "one", &stored); err != nil || !ok || stored.FailCode != FailNotFound {
 		t.Fatalf("stored %v %v %q", ok, err, stored.FailCode)
 	}
-	task.updateStatus(base.DownloadStatusRunning)
+	changeTask(task, func() { task.updateStatus(base.DownloadStatusRunning) })
 	if task.FailCode != "" {
 		t.Fatalf("still %q while it runs", task.FailCode)
 	}

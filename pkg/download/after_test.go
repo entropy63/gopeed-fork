@@ -79,17 +79,19 @@ func TestAfterWhatHoldsItUp(t *testing.T) {
 		base.DownloadStatusReady:   true,
 		base.DownloadStatusPause:   true,
 	} {
-		task.Status = status
+		changeTask(task, func() { task.Status = status })
 		if busy, _ := d.downloadsBusy(); busy != want {
 			t.Errorf("%s: busy = %v, want %v", status, busy, want)
 		}
 	}
-	task.Status = base.DownloadStatusDone
-	task.Uploading = true
+	changeTask(task, func() {
+		task.Status = base.DownloadStatusDone
+		task.Uploading = true
+	})
 	if busy, _ := d.downloadsBusy(); busy {
 		t.Error("seeding must not hold it up")
 	}
-	task.Progress.ExtractStatus = ExtractStatusExtracting
+	changeTask(task, func() { task.Progress.ExtractStatus = ExtractStatusExtracting })
 	if busy, _ := d.downloadsBusy(); !busy {
 		t.Error("unpacking must hold it up")
 	}
@@ -113,7 +115,7 @@ func TestAfterSwitch(t *testing.T) {
 		t.Fatalf("unknown action: %v", err)
 	}
 	task := doneTask(d, "one", t.TempDir(), "", nil, "a.zip")
-	task.Status = base.DownloadStatusPause
+	changeTask(task, func() { task.Status = base.DownloadStatusPause })
 	if err := d.SetAfter(AfterShutDown); err != nil {
 		t.Fatal(err)
 	}

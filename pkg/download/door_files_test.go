@@ -41,7 +41,8 @@ func writeFiles(t *testing.T, dir string, names ...string) {
 
 // torrentTask puts a torrent into the list. The files are given as "folder/name".
 func torrentTask(d *Downloader, id, dir, name string, selected []int, files ...string) *Task {
-	task := doneTask(d, id, dir, name, selected)
+	task := newUnpackTestTask(id, dir, name, selected)
+	task.Status = base.DownloadStatusDone
 	task.Protocol = "bt"
 	for _, file := range files {
 		folder := filepath.ToSlash(filepath.Dir(file))
@@ -50,6 +51,7 @@ func torrentTask(d *Downloader, id, dir, name string, selected []int, files ...s
 		}
 		task.Meta.Res.Files = append(task.Meta.Res.Files, &base.FileInfo{Name: filepath.Base(file), Path: folder})
 	}
+	addToList(d, task)
 	return task
 }
 
@@ -84,8 +86,10 @@ func TestDoorCancelledTorrentLeavesOtherFiles(t *testing.T) {
 	writeFiles(t, dir, "Pack/a.mkv.part", "Pack/sub/b.srt", "Pack/sub/deep/c.nfo", "Pack/skipped.iso.part",
 		"Pack/skipped.iso", "Pack/sub/mine.txt", "beside.txt")
 	task := torrentTask(d, "bt", dir, "Pack", []int{0, 1, 2}, "a.mkv", "sub/b.srt", "sub/deep/c.nfo", "skipped.iso")
-	task.Status = base.DownloadStatusPause
-	task.Meta.Opts.Name = "beside.txt" // a torrent does not use it
+	changeTask(task, func() {
+		task.Status = base.DownloadStatusPause
+		task.Meta.Opts.Name = "beside.txt" // a torrent does not use it
+	})
 
 	removed, err := d.RemoveWithFiles("bt", false)
 	if err != nil {
@@ -179,8 +183,10 @@ func TestDoorWhatNeverStartedHasNoFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "a.bin") // somebody else's
 	task := doneTask(d, "one", dir, "", nil, "a.bin")
-	task.Status = base.DownloadStatusWait
-	task.NeedsPreparation = true
+	changeTask(task, func() {
+		task.Status = base.DownloadStatusWait
+		task.NeedsPreparation = true
+	})
 	removed, err := d.RemoveWithFiles("one", false)
 	if err != nil || *removed != (Removed{}) {
 		t.Fatalf("%+v, %v", removed, err)
@@ -203,7 +209,7 @@ func TestDoorHostileNamesTouchNothing(t *testing.T) {
 				top := t.TempDir()
 				writeFiles(t, top, "outside.txt", "dir/inside.txt", "dir/downloads/other.txt")
 				task := doneTask(d, "bad", filepath.Join(top, "dir", "downloads"), "Pack", nil, "outside.txt")
-				set(task.Meta)
+				changeTask(task, func() { set(task.Meta) })
 				if forGood { // Gopeed's own way
 					if err := d.Delete(&TaskFilter{IDs: []string{"bad"}}, true); err != nil {
 						t.Fatal(err)
@@ -249,12 +255,12 @@ func TestDoorViewHoldsNoPathOrAddress(t *testing.T) {
 	d := newUnpackTestDownloader(t)
 	dir := t.TempDir()
 	task := doneTask(d, "one", dir, "", nil, "ملف مضغوط.zip")
-	task.Meta.Req = &base.Request{URL: "https://user:secret@example.com/x?token=1"}
+	changeTask(task, func() { task.Meta.Req = &base.Request{URL: "https://user:secret@example.com/x?token=1"} })
 	view, ok := d.View("one")
 	if !ok || view.Name != "ملف مضغوط.zip" || !view.CanUnpack || view.Files != 1 {
 		t.Fatalf("%+v", view)
 	}
-	task.Meta.Opts.Name = `C:\Users\somebody\file.txt`
+	changeTask(task, func() { task.Meta.Opts.Name = `C:\Users\somebody\file.txt` })
 	if view, _ = d.View("one"); strings.ContainsAny(view.Name, `\/`) {
 		t.Fatalf("a path as the name: %q", view.Name)
 	}
@@ -293,13 +299,15 @@ func TestDoorCancelLeavesWhatWasThereBefore(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "Pack/a.mkv", "Pack/b.mkv.part")
 	task := torrentTask(d, "bt", dir, "Pack", nil, "a.mkv", "b.mkv", "c.mkv")
-	task.Status = base.DownloadStatusPause
-	task.FilesBefore = filesBefore(task)
+	changeTask(task, func() {
+		task.Status = base.DownloadStatusPause
+		task.FilesBefore = filesBefore(task)
+	})
 	if !slices.Equal(task.FilesBefore, []int{0, 1}) {
 		t.Fatalf("%v", task.FilesBefore)
 	}
 	writeFiles(t, dir, "Pack/c.mkv.part", "Pack/a.mkv.part")
-	if stored := task.clone(); !slices.Equal(stored.FilesBefore, task.FilesBefore) {
+	if stored := task.snapshot(); !slices.Equal(stored.FilesBefore, task.FilesBefore) {
 		t.Fatalf("stored as %v", stored.FilesBefore)
 	}
 
@@ -319,14 +327,19 @@ func TestDoorAReplacedFileStays(t *testing.T) {
 	writeFiles(t, dir, "mine.bin", "other.bin", "stream.mp4")
 	for _, name := range []string{"mine.bin", "other.bin", "stream.mp4"} {
 		task := doneTask(d, name, dir, "", nil, name)
-		task.Protocol = "http"
-		task.Meta.Res.Files[0].Size = int64(len("content of " + name))
+		changeTask(task, func() {
+			task.Protocol = "http"
+			task.Meta.Res.Files[0].Size = int64(len("content of " + name))
+		})
 	}
-	d.GetTask("other.bin").Meta.Res.Files[0].Size++
+	other := d.GetTask("other.bin")
+	changeTask(other, func() { other.Meta.Res.Files[0].Size++ })
 	// The size of a video stream is only an estimate.
 	stream := d.GetTask("stream.mp4")
-	stream.Protocol = "hls"
-	stream.Meta.Res.Files[0].Size++
+	changeTask(stream, func() {
+		stream.Protocol = "hls"
+		stream.Meta.Res.Files[0].Size++
+	})
 	for name, want := range map[string]Removed{
 		"mine.bin": {Binned: 1}, "other.bin": {Stayed: 1, Why: StayOther}, "stream.mp4": {Binned: 1},
 	} {
@@ -346,7 +359,7 @@ func TestDoorAFileSharedWithAWrongDownloadStays(t *testing.T) {
 	writeFiles(t, dir, "Pack/a.mkv")
 	torrentTask(d, "first", dir, "Pack", nil, "a.mkv")
 	other := torrentTask(d, "second", dir, "Pack", nil, "b.mkv", "a.mkv")
-	other.Meta.Res.Files[0].Name = `..\..\outside.txt`
+	changeTask(other, func() { other.Meta.Res.Files[0].Name = `..\..\outside.txt` })
 	removed, err := d.RemoveWithFiles("first", true)
 	if err != nil || *removed != (Removed{Stayed: 1, Why: StayShared, FolderStayed: true}) {
 		t.Fatalf("%+v, %v", removed, err)
