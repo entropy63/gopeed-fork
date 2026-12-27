@@ -293,6 +293,17 @@ func TestBTDownloadSelectedFiles(t *testing.T) {
 	if downloaded := f.Progress().TotalDownloaded(); downloaded != 48*1024 || f.ReceivedBytes() <= downloaded {
 		t.Fatalf("selected progress = %d, received traffic = %d; want 48 KiB of progress and traffic across the shared piece", downloaded, f.ReceivedBytes())
 	}
+	// Changed in this fork: the part that belongs to the shared piece stays until Close.
+	if _, err := os.Stat(filepath.Join(dir, "bundle", "a.bin.part")); err != nil {
+		t.Fatalf("the shared piece can no longer be uploaded: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bundle", "a.bin.part")); !os.IsNotExist(err) {
+		t.Fatalf("unselected output remains after Close: %v", err)
+	}
+	fixture.AssertFiles(t, dir, filepath.Join("bundle", "nested", "b.bin"))
 }
 
 func TestBTProgressOnlyCountsVerifiedFileBytes(t *testing.T) {

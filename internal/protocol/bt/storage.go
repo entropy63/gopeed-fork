@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,10 @@ type deferredFileStorage struct {
 	// Added in this fork: held for reading while a file of the torrent is in use, and for
 	// writing while one is renamed or removed that Windows refused to touch for that reason.
 	files sync.RWMutex
+	// Added in this fork: which pieces are complete. The library keeps this in memory as well.
+	completion storage.PieceCompletion
+	// Added in this fork: the chosen files are complete, so they keep their names from now on.
+	finished atomic.Bool
 }
 
 func (s *deferredFileStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
@@ -54,9 +59,9 @@ func (s *deferredFileStorage) OpenTorrent(ctx context.Context, info *metainfo.In
 				return metadataPiece{known: hash.Ok}
 			}
 			if s.torrent.PieceWithHash != nil {
-				return filePiece{s.torrent.PieceWithHash(p, hash), &s.files}
+				return filePiece{s.torrent.PieceWithHash(p, hash), s, p.Index()}
 			}
-			return filePiece{s.torrent.Piece(p), &s.files}
+			return filePiece{s.torrent.Piece(p), s, p.Index()}
 		},
 		Close: s.Close,
 	}, nil
@@ -81,6 +86,10 @@ func (s *deferredFileStorage) bind(opts storage.NewFileClientOpts) ([]bool, erro
 	// keeps it there. Checking or seeding large torrents then fills the memory of the whole PC,
 	// so files are read and written the ordinary way instead.
 	opts.DisableMmap = true
+	if opts.PieceCompletion == nil {
+		opts.PieceCompletion = storage.NewMapPieceCompletion()
+	}
+	s.completion = opts.PieceCompletion
 	owner := storage.NewFileOpts(opts)
 	t, err := owner.OpenTorrent(s.ctx, s.info, s.hash)
 	if err != nil {
@@ -105,12 +114,17 @@ func (s *deferredFileStorage) Close() error {
 	if s.torrent.Close != nil {
 		err = s.torrent.Close()
 	}
-	return errors.Join(err, s.owner.Close())
+	err = errors.Join(err, s.owner.Close())
+	// Added in this fork: a block that is being read for a peer still has its file open. Whoever
+	// closes this storage may delete the files next, which Windows refuses until that is over.
+	s.files.Lock()
+	s.files.Unlock() //nolint:staticcheck // only waits
+	return err
 }
 
 // alone runs change while no file of the torrent is open here. Files that are being written
 // stay open between two writes, so they are closed first; the next write opens them again.
-// Added in this fork.
+// change can run more than once. Added in this fork.
 func (s *deferredFileStorage) alone(change func() error) error {
 	s.mu.RLock()
 	closeWriters := s.torrent.CloseWriters
@@ -118,14 +132,16 @@ func (s *deferredFileStorage) alone(change func() error) error {
 		closeWriters = nil
 	}
 	s.mu.RUnlock()
-	s.files.Lock()
-	defer s.files.Unlock()
-	if closeWriters != nil {
-		if err := closeWriters(); err != nil && !errors.Is(err, os.ErrClosed) {
-			return err
+	return untilFree(func() error {
+		s.files.Lock()
+		defer s.files.Unlock()
+		if closeWriters != nil {
+			if err := closeWriters(); err != nil && !errors.Is(err, os.ErrClosed) {
+				return err
+			}
 		}
-	}
-	return change()
+		return change()
+	})
 }
 
 // filePiece is a piece in the files on the disk. The library renames a file when its last piece
@@ -135,42 +151,60 @@ func (s *deferredFileStorage) alone(change func() error) error {
 // Added in this fork.
 type filePiece struct {
 	storage.PieceImpl
-	files *sync.RWMutex
+	store *deferredFileStorage
+	index int
 }
 
 func (p filePiece) ReadAt(b []byte, off int64) (int, error) {
-	p.files.RLock()
-	defer p.files.RUnlock()
+	p.store.files.RLock()
+	defer p.store.files.RUnlock()
 	return p.PieceImpl.ReadAt(b, off)
 }
 
 func (p filePiece) WriteAt(b []byte, off int64) (int, error) {
-	p.files.RLock()
-	defer p.files.RUnlock()
+	p.store.files.RLock()
+	defer p.store.files.RUnlock()
 	return p.PieceImpl.WriteAt(b, off)
 }
 
 // WriteTo is how the library reads a whole piece to check it. File storage always has it.
 func (p filePiece) WriteTo(w io.Writer) (int64, error) {
-	p.files.RLock()
-	defer p.files.RUnlock()
+	p.store.files.RLock()
+	defer p.store.files.RUnlock()
 	return p.PieceImpl.(io.WriterTo).WriteTo(w)
 }
 
 func (p filePiece) MarkComplete() error { return p.mark(p.PieceImpl.MarkComplete) }
 
-func (p filePiece) MarkNotComplete() error { return p.mark(p.PieceImpl.MarkNotComplete) }
+// MarkNotComplete is also called for a piece that can no longer be read, by a peer's request or
+// by the check at a start. The library then takes the final name from every file of the piece.
+// Once the download has finished, the piece is only no longer offered to peers.
+func (p filePiece) MarkNotComplete() error {
+	if p.store.finished.Load() {
+		return p.store.completion.Set(metainfo.PieceKey{InfoHash: p.store.hash, Index: p.index}, g.Some(false))
+	}
+	return p.mark(p.PieceImpl.MarkNotComplete)
+}
 
 func (p filePiece) mark(do func() error) error {
 	err := do()
-	// Another program, such as a virus scanner, can have the file open too. It gets a moment.
-	for try := 0; try < 5 && fileInUse(err); try++ {
-		if try > 0 {
-			time.Sleep(100 * time.Millisecond)
-		}
-		p.files.Lock()
+	if !fileInUse(err) {
+		return err
+	}
+	return untilFree(func() error {
+		p.store.files.Lock()
+		defer p.store.files.Unlock()
+		return do()
+	})
+}
+
+// untilFree tries again for three seconds while Windows refuses because a file is open. Another
+// program, such as a virus scanner, can be the one that has it.
+func untilFree(do func() error) error {
+	err := do()
+	for try := 0; try < 30 && fileInUse(err); try++ {
+		time.Sleep(100 * time.Millisecond)
 		err = do()
-		p.files.Unlock()
 	}
 	return err
 }

@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"io"
@@ -83,6 +82,33 @@ func highestWorkingSet(t *testing.T, do func()) uint64 {
 	return max(highest, workingSet())
 }
 
+// processorTime is what this process has used of all processors so far.
+func processorTime(t *testing.T) time.Duration {
+	t.Helper()
+	self, err := syscall.GetCurrentProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created, exited, kernel, user syscall.Filetime
+	if err := syscall.GetProcessTimes(self, &created, &exited, &kernel, &user); err != nil {
+		t.Fatal(err)
+	}
+	// Both are counted in units of 100 nanoseconds.
+	units := func(spent syscall.Filetime) int64 {
+		return int64(spent.HighDateTime)<<32 | int64(spent.LowDateTime)
+	}
+	return time.Duration(units(kernel)+units(user)) * 100
+}
+
+// measure logs how long do took and what it cost. The figures are only for comparison.
+func measure(t *testing.T, what string, do func()) {
+	t.Helper()
+	began, used := time.Now(), processorTime(t)
+	do()
+	t.Logf("%s in %v with %v of processor time, %d MB in memory", what,
+		time.Since(began).Round(time.Millisecond), (processorTime(t) - used).Round(time.Millisecond), workingSet()>>20)
+}
+
 func fileSum(t *testing.T, name string) []byte {
 	t.Helper()
 	f, err := os.Open(name)
@@ -108,10 +134,10 @@ func TestBTLargeTorrentStaysOutOfMemory(t *testing.T) {
 		block = 1 << 20
 		limit = 400 << 20
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 	defer cancel()
 
-	from, to := t.TempDir(), t.TempDir()
+	from := t.TempDir()
 	source := filepath.Join(from, "payload.bin")
 	f, err := os.Create(source)
 	if err != nil {
@@ -153,68 +179,70 @@ func TestBTLargeTorrentStaysOutOfMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	want := fileSum(t, source)
+	// Uploading costs the same at the receiving end each time: it never maps its files.
+	upload := func(how string, addr torrent.PeerRemoteAddr) {
+		t.Helper()
+		var to string
+		measure(t, "uploaded "+how, func() {
+			var download *torrent.Torrent
+			download, to = btPeer(t, mi, addr)
+			select {
+			case <-download.Complete().On():
+			case <-ctx.Done():
+				t.Fatalf("not uploaded in time, %d MB missing", download.BytesMissing()>>20)
+			}
+			download.Drop()
+		})
+		if !bytes.Equal(want, fileSum(t, filepath.Join(to, "payload.bin"))) {
+			t.Fatal("the uploaded file differs")
+		}
+	}
+
+	seed := btDownloadFetcher(t, nil)
 	highest := highestWorkingSet(t, func() {
-		began := time.Now()
-		seed := btDownloadFetcher(t, nil)
-		seed.config.SeedKeep = true
-		btResolve(t, seed, torrentFile)
-		seed.Meta().Opts = &base.Options{Path: from}
-		btStart(t, seed)
+		measure(t, "checked with ordinary files", func() {
+			btResolve(t, seed, torrentFile)
+			// Resolving reads the settings again, so this comes after it.
+			seed.config.SeedKeep = true
+			seed.Meta().Opts = &base.Options{Path: from}
+			btStart(t, seed)
+		})
 		if !seed.isDone() {
 			t.Fatal("the existing file was not recognised")
 		}
-		t.Logf("checked in %v, %d MB in memory", time.Since(began).Round(time.Millisecond), workingSet()>>20)
-
-		began = time.Now()
-		files := storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: to, DisableMmap: true})
-		t.Cleanup(func() { files.Close() })
-		peerConfig := torrent.TestingConfig(t)
-		peerConfig.DefaultStorage = files
-		peerConfig.DisableUTP = true
-		peerConfig.DisableIPv6 = true
-		peerConfig.DisableWebtorrent = true
-		peerConfig.KeepAliveTimeout = time.Minute
-		peerConfig.MaxAllocPeerRequestDataPerConn = 1 << 20
-		peer, err := torrent.NewClient(peerConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { peer.Close() })
-		download, _, err := peer.AddTorrentSpec(torrent.TorrentSpecFromMetaInfo(mi))
-		if err != nil {
-			t.Fatal(err)
-		}
-		download.AddPeers([]torrent.PeerInfo{{Addr: client.ListenAddrs()[0]}})
-		download.DownloadAll()
-		select {
-		case <-download.Complete().On():
-		case <-ctx.Done():
-			t.Fatalf("not uploaded in time, %d MB missing", download.BytesMissing()>>20)
-		}
-		t.Logf("uploaded in %v, %d MB in memory", time.Since(began).Round(time.Millisecond), workingSet()>>20)
+		upload("with ordinary files", client.ListenAddrs()[0])
 	})
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("at most %d MB in memory", highest>>20)
 	if highest > limit {
 		t.Errorf("%d MB in memory, want at most %d", highest>>20, limit>>20)
 	}
-	if !bytes.Equal(fileSum(t, source), fileSum(t, filepath.Join(to, "payload.bin"))) {
-		t.Fatal("the uploaded file differs")
-	}
 
-	// The same file through the library's default, to show that the measurement sees it.
+	// The same through the library's default, to show that the measurement sees it and what it costs
+	// to open the file for every block instead.
 	mapped := highestWorkingSet(t, func() {
 		files := storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: from})
 		defer files.Close()
-		opened, err := files.OpenTorrent(ctx, &info, mi.HashInfoBytes())
+		seederConfig := btPeerConfig(t, files)
+		seederConfig.Seed = true
+		seeder, err := torrent.NewClient(seederConfig)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer opened.Close()
-		for i := range info.NumPieces() {
-			if _, err := opened.Piece(info.Piece(i)).(io.WriterTo).WriteTo(sha1.New()); err != nil {
+		defer seeder.Close()
+		seeded, _, err := seeder.AddTorrentSpec(torrent.TorrentSpecFromMetaInfo(mi))
+		if err != nil {
+			t.Fatal(err)
+		}
+		measure(t, "checked with mapped files", func() {
+			if err := seeded.VerifyDataContext(ctx); err != nil {
 				t.Fatal(err)
 			}
-		}
+		})
+		upload("with mapped files", seeder.ListenAddrs()[0])
 	})
 	t.Logf("at most %d MB in memory with mapped files", mapped>>20)
 	if mapped <= limit {
