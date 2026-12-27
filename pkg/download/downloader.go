@@ -1215,7 +1215,9 @@ func (d *Downloader) Continue(filter *TaskFilter) (err error) {
 		if needPauseCount > 0 {
 			pausedCount := 0
 			for _, task := range d.tasks {
-				if task.Status == base.DownloadStatusRunning {
+				// Changed in this fork: a magnet link still looking for its content cannot
+				// be paused before it finds it, and everything would wait here for that.
+				if task.Status == base.DownloadStatusRunning && !(task.Protocol == "bt" && task.Meta.Res == nil) {
 					var queued bool
 					queued, err = d.doPauseForScheduling(task)
 					if err != nil {
