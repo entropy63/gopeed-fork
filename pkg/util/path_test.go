@@ -3,6 +3,7 @@ package util
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,11 @@ func TestSafeFilename(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Changed in this fork: Windows allows none of these in a name, so there
+			// SafeFilename has always replaced them as well.
+			if runtime.GOOS == "windows" {
+				tt.want = strings.NewReplacer("*", "_", "?", "_", "<", "_", ">", "_", "|", "_").Replace(tt.want)
+			}
 			got := SafeFilename(tt.filename)
 			if got != tt.want {
 				t.Errorf("SafeFilename() = %q (len=%d), want %q (len=%d)",
