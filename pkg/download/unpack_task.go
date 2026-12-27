@@ -216,10 +216,12 @@ func (d *Downloader) setUnpackState(task *Task, status ExtractStatus, progress i
 
 // changeProgress changes what others may be reading, then tells and stores it.
 func (d *Downloader) changeProgress(task *Task, change func(*Progress)) {
-	task.statusLock.Lock()
-	change(task.Progress)
-	snapshot := task.clone()
-	task.statusLock.Unlock()
+	snapshot := func() *Task {
+		task.statusLock.Lock()
+		defer task.statusLock.Unlock()
+		change(task.Progress)
+		return task.clone()
+	}()
 	d.emit(EventKeyProgress, task)
 	d.putTaskRecord(task, snapshot)
 }

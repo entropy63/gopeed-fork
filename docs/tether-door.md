@@ -230,7 +230,7 @@ If the same download is removed twice at the same moment, one gets the answer ab
 | `moved` | files that are in the Recycle Bin now. 0 is normal for one that had not begun |
 | `stayed` | files that are still on the disk |
 | `why` | why, for the first that stayed; left out if none did |
-| `folderStays` | `true` if the download has a folder of its own and it is still there, because something else is in it or because files stayed. Always `false` for a single file without such a folder |
+| `folderStays` | `true` if the download has a folder of its own and it is still there, because something else is in it or because files stayed, and also if that cannot be told. Always `false` for a single file without such a folder |
 
 With `ok` the download is off the list in every case, also when files stayed.
 

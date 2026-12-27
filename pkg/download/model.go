@@ -163,10 +163,11 @@ func (t *Task) Name() string {
 		return t.Meta.Opts.Name
 	}
 
-	// Task is not resolved, parse the name from the URL
-	if t.Meta.Res == nil {
+	// Task is not resolved, parse the name from the URL. Changed in this fork: also if it has
+	// no files.
+	if t.Meta.Res == nil || t.Meta.Res.Name == "" && len(t.Meta.Res.Files) == 0 {
 		fallbackName := "unknown"
-		if t.fetcherManager == nil {
+		if t.fetcherManager == nil || t.Meta.Req == nil {
 			return fallbackName
 		}
 		parseName := t.fetcherManager.ParseName(t.Meta.Req.URL)

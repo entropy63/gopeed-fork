@@ -461,6 +461,64 @@ func TestDoorUnpackedByTwoAtOnce(t *testing.T) {
 	}
 }
 
+// The last part of an archive arrives just when somebody presses "unpack".
+func TestDoorAutomaticUnpackingLeavesWhatIsUnpackedByHand(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	dir := t.TempDir()
+	task := doneTask(d, "part", dir, "", nil, "a.7z.001")
+	file := filepath.Join(dir, "a.7z.001")
+	name := GetMultiPartArchiveBaseName(file)
+	if !d.claimUnpack(task) {
+		t.Fatal("nobody else unpacks it")
+	}
+	if d.tryClaimMultiPartExtraction(task, name) {
+		t.Fatal("it is unpacked twice")
+	}
+	d.enqueueMultiPartExtraction(task, file, getArchivePartInfo(file), nil)
+	if view, _ := d.View("part"); view.Unpack != ExtractStatusQueued {
+		t.Fatalf("it is called %q while it waits to be unpacked", view.Unpack)
+	}
+	d.setUnpackState(task, ExtractStatusDone, 100, "", "")
+	if !d.tryClaimMultiPartExtraction(task, name) {
+		t.Fatal("the archive can never be unpacked again")
+	}
+}
+
+func TestDoorADownloadWithoutFilesHasAName(t *testing.T) {
+	task := newUnpackTestTask("empty", t.TempDir(), "", nil)
+	if name := task.Name(); name != "unknown" {
+		t.Fatalf("called %q", name)
+	}
+	if copied := task.snapshot(); copied.ID != "empty" {
+		t.Fatalf("not copied: %+v", copied)
+	}
+}
+
+type breaksWhenSaved struct{}
+
+func (breaksWhenSaved) MarshalJSON() ([]byte, error) { panic("this cannot be saved") }
+
+// A download that breaks while it is prepared fails alone. With its lock still held, the next
+// look at the list would stand still, and everything else with it.
+func TestDoorABrokenPreparationHoldsNoLock(t *testing.T) {
+	d := newUnpackTestDownloader(t)
+	task := newUnpackTestTask("broken", t.TempDir(), "", nil, "a.bin")
+	task.Meta.Req.Extra = breaksWhenSaved{}
+	task.fetcherManager = &generationTestManager{}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("it did not break")
+			}
+		}()
+		_ = d.prepareTask(task)
+	}()
+	if !task.statusLock.TryLock() {
+		t.Fatal("the lock is still held")
+	}
+	task.statusLock.Unlock()
+}
+
 // An extension can find files of which some cannot be downloaded at all.
 func TestDoorSaysHowManyFilesAreMissing(t *testing.T) {
 	d, _, _ := oneAtATime(t)

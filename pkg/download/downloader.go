@@ -134,12 +134,24 @@ type Downloader struct {
 	// only take those further down:
 	//
 	//	d.lock (the list and the queue), task.lock, task.lifetime.mu, task.statusLock
+	//	what a protocol locks itself, such as Fetcher.mu of a torrent
 	//	d.configLock (one change of the settings at a time, also while they are stored)
-	//	d.settingsLock, d.extensionsLock (nothing at all is done while they are held)
+	//	d.settingsLock, d.extensionsLock, d.after.lock (nothing else is locked while they are held)
+	//
+	// d.unpackLock is taken with none of them held, and only task.statusLock while it is.
 	//
 	// With d.lock held the lock of a task is only tried, never waited for: it can be in use
 	// for as long as a server takes to answer. For the same reason d.configLock, which is
 	// held over the disk, is not taken with d.lock held; settings() does not need it.
+	//
+	// One thing goes against the order: an extension's onError may continue the task, which
+	// takes d.lock with task.lock held. That cannot lock up, because of the rule above.
+	//
+	// A torrent that ends or is closed holds its own lock until none of its files is being
+	// read, and for some seconds more if another program has one open that is to be renamed
+	// or removed. Pausing it to make room, which is done with d.lock held, and reading its
+	// progress, with task.statusLock held, wait for that. Checking files takes longer, but
+	// then task.lock is held as well, and both leave the task alone.
 	lock               *sync.Mutex
 	configLock         *sync.RWMutex
 	settingsLock       sync.RWMutex // added in this fork, see settings
@@ -593,10 +605,7 @@ func (d *Downloader) saveTaskLocked(task *Task) error {
 			return err
 		}
 	}
-	task.statusLock.Lock()
-	snapshot := task.clone()
-	task.statusLock.Unlock()
-	if err := d.storage.Put(bucketTask, task.ID, snapshot); err != nil {
+	if err := d.storage.Put(bucketTask, task.ID, task.snapshot()); err != nil {
 		d.Logger.Error().Stack().Err(err).Msgf("persist task failed: %s", task.ID)
 		return err
 	}
@@ -2276,10 +2285,7 @@ func (d *Downloader) watch(task *Task, f fetcher.Fetcher) {
 		if err := d.captureTaskStats(task, false, true); err != nil {
 			d.Logger.Error().Stack().Err(err).Msgf("persist completed task stats failed, task id: %s", task.ID)
 		}
-		task.statusLock.Lock()
-		snapshot := task.clone()
-		task.statusLock.Unlock()
-		d.putTaskRecord(task, snapshot)
+		d.putTaskRecord(task, task.snapshot())
 		d.endSeeding(task) // added in this fork
 		d.emit(EventKeyDone, task)
 		d.emit(EventKeyFinally, task, err)
@@ -2723,10 +2729,11 @@ func (d *Downloader) prepareTask(task *Task) error {
 	//
 	// Changed in this fork: a clone with what saving needs. A copy of the whole struct also
 	// read what is guarded by other locks, such as the lease a cancelled task gives back.
-	task.statusLock.Lock()
-	preparedTask := task.clone()
-	generation := task.runGeneration
-	task.statusLock.Unlock()
+	preparedTask, generation := func() (*Task, uint64) {
+		task.statusLock.Lock()
+		defer task.statusLock.Unlock() // also if cloning breaks: doStart goes on after that
+		return task.clone(), task.runGeneration
+	}()
 	preparedTask.statusLock = &sync.Mutex{}
 	preparedTask.fetcherManager = task.fetcherManager
 	preparedTask.fetcher = task.fetcher
@@ -3186,6 +3193,10 @@ func (d *Downloader) enqueueMultiPartExtraction(task *Task, downloadFilePath str
 	shouldQueue := d.tryClaimMultiPartExtraction(task, fullBaseName)
 
 	if !shouldQueue {
+		// Added in this fork: whoever unpacks it by hand right now says how it goes.
+		if task.isUnpacking() {
+			return
+		}
 		// Another part already started/queued extraction, mark this task as done
 		d.changeProgress(task, func(p *Progress) {
 			p.ExtractStatus = ExtractStatusDone
@@ -3195,10 +3206,7 @@ func (d *Downloader) enqueueMultiPartExtraction(task *Task, downloadFilePath str
 		return
 	}
 
-	// This task claimed the extraction - status already set to queued in tryClaimMultiPartExtraction
-	d.emit(EventKeyProgress, task)
-	d.putTaskRecord(task, task.snapshot())
-
+	// This task claimed the extraction - tryClaimMultiPartExtraction has set and stored the status
 	jobID := "multipart:" + fullBaseName
 	d.Logger.Info().Msgf("multi-part extraction queued, task id: %s, job id: %s", task.ID, jobID)
 
@@ -3269,10 +3277,11 @@ func (d *Downloader) tryClaimMultiPartExtraction(task *Task, baseName string) bo
 		return false // Another task already claimed it
 	}
 
-	// This task successfully claimed it
-	task.statusLock.Lock()
-	task.Progress.ExtractStatus = ExtractStatusQueued
-	task.statusLock.Unlock()
+	// Changed in this fork: it may just have been asked for by hand.
+	if !d.claimUnpack(task) {
+		d.releaseMultiPartExtractionClaim(baseName)
+		return false
+	}
 	return true
 }
 

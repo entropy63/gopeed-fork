@@ -53,7 +53,7 @@ type Removed struct {
 	Binned int      // files that are in the Recycle Bin now
 	Stayed int      // files that are still there
 	Why    StayCode // why, for the first one that stayed
-	// FolderStayed: the download has a folder of its own, and that is still there.
+	// FolderStayed: the download has a folder of its own, and that is still there, or may be.
 	FolderStayed bool
 }
 
@@ -116,6 +116,8 @@ func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error)
 	own, err := filesOf(snapshot)
 	if err != nil {
 		removed.stay(1, StayUnsafe)
+		// Its folder may be there, so only one that is surely gone is called gone.
+		removed.FolderStayed = snapshot.Meta.Res.Name != "" && (own.folder == "" || pathTaken(own.folder))
 		return removed, nil
 	}
 	if !finished && snapshot.Status == base.DownloadStatusDone {

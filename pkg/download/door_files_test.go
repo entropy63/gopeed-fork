@@ -223,6 +223,43 @@ func TestDoorHostileNamesTouchNothing(t *testing.T) {
 	}
 }
 
+// Nothing is removed because of the wrong name, so a folder that is there is still there.
+func TestDoorFolderOfADownloadWithAWrongName(t *testing.T) {
+	fakeBin(t)
+	for name, c := range map[string]struct {
+		folder string
+		there  bool
+		change func(*fetcher.FetcherMeta)
+		want   bool
+	}{
+		"there":             {"Pack", true, func(*fetcher.FetcherMeta) {}, true},
+		"gone":              {"Pack", false, func(*fetcher.FetcherMeta) {}, false},
+		"nobody knows":      {"Pack", false, func(m *fetcher.FetcherMeta) { m.Opts.Path = "downloads" }, true},
+		"no folder at all":  {"", false, func(*fetcher.FetcherMeta) {}, false},
+		"only a wrong path": {"Pack", false, func(m *fetcher.FetcherMeta) { m.Opts.Path, m.Res.Files[0].Name = "downloads", "a.txt" }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newUnpackTestDownloader(t)
+			dir := t.TempDir()
+			if c.there {
+				writeFiles(t, dir, "Pack/b.txt")
+			}
+			task := doneTask(d, "bad", dir, c.folder, nil, "a.txt", "b.txt")
+			changeTask(task, func() {
+				task.Meta.Res.Files[0].Name = `..\..\a.txt`
+				c.change(task.Meta)
+			})
+			removed, err := d.RemoveWithFiles("bad", true)
+			if err != nil || *removed != (Removed{Stayed: 1, Why: StayUnsafe, FolderStayed: c.want}) {
+				t.Fatalf("%+v, %v", removed, err)
+			}
+			if c.there {
+				wantTree(t, dir, "Pack/", "Pack/b.txt")
+			}
+		})
+	}
+}
+
 func TestDoorHostileNameIsRefusedBeforeItStarts(t *testing.T) {
 	manager := &generationTestManager{}
 	d := NewDownloader(&DownloaderConfig{StorageDir: t.TempDir(), TempDir: t.TempDir(), FetchManagers: []fetcher.FetcherManager{manager}})
