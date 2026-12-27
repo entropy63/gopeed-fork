@@ -301,7 +301,13 @@ func TestBTLogsChangedFilesOfAFinishedTorrent(t *testing.T) {
 	}{
 		"as it was": {func(string) error { return nil }, 0},
 		"gone":      {os.Remove, 1},
-		"cut off":   {func(name string) error { return os.Truncate(name, 1000) }, 1},
+		"cut off": {func(name string) error {
+			// The library leaves a finished file write-protected.
+			if err := os.Chmod(name, 0644); err != nil {
+				return err
+			}
+			return os.Truncate(name, 1000)
+		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newBTFixture(t, map[string][]byte{
