@@ -52,6 +52,9 @@ type Fetcher struct {
 	meta          *fetcher.FetcherMeta
 	data          *fetcherData
 	seedBaseBytes int64
+	// finished (added in this fork): the chosen files are complete. From then on the torrent only
+	// uploads: nothing is downloaded any more and the files keep their names.
+	finished bool
 
 	torrentReady    atomic.Bool
 	torrentUpload   atomic.Bool
@@ -131,6 +134,12 @@ func (f *Fetcher) Resolve(req *base.Request) error {
 }
 
 func (f *Fetcher) Start() (err error) {
+	return f.start(false)
+}
+
+// start opens the torrent on its files. Changed in this fork: finished says that the download has
+// ended before, so that it only uploads.
+func (f *Fetcher) start(finished bool) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.meta.Opts == nil || f.meta.Opts.Path == "" {
@@ -143,6 +152,12 @@ func (f *Fetcher) Start() (err error) {
 		if err = f.addTorrent(f.meta.Req); err != nil {
 			return
 		}
+	}
+
+	f.setFinished(finished)
+	var absent []*torrent.File
+	if finished {
+		absent = f.absentUnselectedFiles()
 	}
 
 	path := f.meta.Opts.Path
@@ -166,12 +181,16 @@ func (f *Fetcher) Start() (err error) {
 		// Late v2 hashes schedule their own initial checks through the library.
 		changes := f.torrent.SubscribePieceStateChanges()
 		defer changes.Close()
+		onDisk := f.piecesOnDisk()
 		check := func(i int) error {
-			select {
-			case pieceChecks <- struct{}{}:
-				defer func() { <-pieceChecks }()
-			case <-f.torrentDropCtx.Done():
-				return f.torrentDropCtx.Err()
+			// A piece without a file takes no time, so a new torrent does not have to queue.
+			if onDisk[i] {
+				select {
+				case pieceChecks <- struct{}{}:
+					defer func() { <-pieceChecks }()
+				case <-f.torrentDropCtx.Done():
+					return f.torrentDropCtx.Err()
+				}
 			}
 			if err := f.torrent.Piece(i).VerifyDataContext(f.torrentDropCtx); err != nil {
 				return err
@@ -207,6 +226,7 @@ func (f *Fetcher) Start() (err error) {
 			f.torrent.Piece(i).UpdateCompletion()
 		}
 	}
+	f.hideFiles(absent)
 
 	files := f.torrent.Files()
 	// If the user does not specify the file to download, all files will be downloaded by default
@@ -219,17 +239,74 @@ func (f *Fetcher) Start() (err error) {
 		}
 		f.data.Progress = make(fetcher.Progress, len(f.meta.Opts.SelectFiles))
 	}
-	if len(f.meta.Opts.SelectFiles) == len(files) {
-		f.torrent.DownloadAll()
-	} else {
-		for _, selectIndex := range f.meta.Opts.SelectFiles {
-			file := files[selectIndex]
-			file.Download()
+	if !finished {
+		if len(f.meta.Opts.SelectFiles) == len(files) {
+			f.torrent.DownloadAll()
+		} else {
+			for _, selectIndex := range f.meta.Opts.SelectFiles {
+				file := files[selectIndex]
+				file.Download()
+			}
 		}
+		f.torrent.AllowDataDownload()
 	}
-	f.torrent.AllowDataDownload()
 	go f.doUpload(false)
 	return
+}
+
+// setFinished must be called with f.mu held. Added in this fork.
+func (f *Fetcher) setFinished(finished bool) {
+	again := f.finished && !finished
+	f.finished = finished
+	if f.storage != nil {
+		f.storage.finished.Store(finished)
+	}
+	if finished {
+		f.torrent.DisallowDataDownload()
+	}
+	if !again {
+		return
+	}
+	// A piece that got lost since then is downloaded again now, which needs the ".part" names.
+	files := f.torrent.Files()
+	for _, index := range f.meta.Opts.SelectFiles {
+		for i := files[index].BeginPieceIndex(); i < files[index].EndPieceIndex(); i++ {
+			piece := f.torrent.Piece(i)
+			if state := piece.State(); state.Ok && !state.Complete {
+				if err := piece.Storage().MarkNotComplete(); err != nil {
+					f.warn(err, "prepare torrent files for downloading failed")
+				}
+			}
+		}
+	}
+}
+
+// warn logs what went wrong without stopping the torrent. Added in this fork.
+func (f *Fetcher) warn(err error, message string) {
+	if f.ctl != nil && f.ctl.Logger != nil {
+		f.ctl.Logger.Warn().Err(err).Msg(message)
+	}
+}
+
+// piecesOnDisk tells for every piece whether one of its files exists. Added in this fork.
+func (f *Fetcher) piecesOnDisk() []bool {
+	pieces := make([]bool, f.torrent.NumPieces())
+	for _, file := range f.torrent.Files() {
+		if file.Length() == 0 {
+			continue
+		}
+		_, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
+		name = filepath.Join(f.meta.Opts.Path, name)
+		if _, err := os.Stat(name); os.IsNotExist(err) {
+			if _, err := os.Stat(name + ".part"); os.IsNotExist(err) {
+				continue
+			}
+		}
+		for i := file.BeginPieceIndex(); i < file.EndPieceIndex(); i++ {
+			pieces[i] = true
+		}
+	}
+	return pieces
 }
 
 func (f *Fetcher) Pause() (err error) {
@@ -247,7 +324,15 @@ func (f *Fetcher) Close() (err error) {
 		f.torrentDropFunc()
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		// Changed in this fork: see unselectedFiles.
+		var kept []*torrent.File
+		if f.finished && f.torrentReady.Load() {
+			kept, _ = f.unselectedFiles()
+		}
 		f.safeDrop()
+		if err := f.changeFiles(kept, removeUnselectedPart); err != nil {
+			f.warn(err, "remove unselected torrent files failed")
+		}
 		f.torrentReady.Store(false)
 		close(f.uploadDoneCh)
 	})
@@ -495,6 +580,11 @@ func (f *Fetcher) Progress() fetcher.Progress {
 	for i := range f.data.Progress {
 		selectIndex := f.meta.Opts.SelectFiles[i]
 		file := files[selectIndex]
+		if f.finished {
+			// Added in this fork: a piece that can no longer be uploaded does not undo this.
+			f.data.Progress[i] = file.Length()
+			continue
+		}
 		f.data.Progress[i] = verifiedFileBytes(verified, file.Offset(), file.Length())
 	}
 	return append(fetcher.Progress(nil), f.data.Progress...)
@@ -551,34 +641,93 @@ func (f *Fetcher) finishDownload() (bool, error) {
 	if !f.torrentReady.Load() || f.meta.Opts == nil || len(f.meta.Opts.SelectFiles) == 0 || !f.isDoneLocked() {
 		return false, nil
 	}
-	selected := make(map[int]bool, len(f.meta.Opts.SelectFiles))
-	for _, i := range f.meta.Opts.SelectFiles {
-		selected[i] = true
-	}
-	files := f.torrent.Files()
-	if len(selected) == len(files) {
+	if f.finished {
 		return true, nil
 	}
-	remove := func() error {
-		for i, file := range files {
-			if selected[i] {
-				continue
-			}
+	// Changed in this fork: see unselectedFiles.
+	kept, unneeded := f.unselectedFiles()
+	if err := f.changeFiles(unneeded, removeUnselectedFile); err != nil {
+		return false, err
+	}
+	f.setFinished(true)
+	f.hideFiles(kept)
+	return true, nil
+}
+
+// unselectedFiles returns the files that the user did not choose. A piece can hold the end of one
+// file and the beginning of the next, so a chosen file can bring a part of its neighbour with it.
+// The piece can only be uploaded as long as that part is there. So those files are kept as ".part"
+// while the torrent is open here and removed when it is closed. The others are not needed once the
+// download has finished. Added in this fork.
+func (f *Fetcher) unselectedFiles() (kept, unneeded []*torrent.File) {
+	if f.meta.Opts == nil || len(f.meta.Opts.SelectFiles) == 0 {
+		return nil, nil
+	}
+	files := f.torrent.Files()
+	selected := make(map[int]bool, len(f.meta.Opts.SelectFiles))
+	// Only the first and the last piece of a file can hold something of another file.
+	outer := make(map[int]bool)
+	for _, i := range f.meta.Opts.SelectFiles {
+		selected[i] = true
+		if files[i].Length() > 0 {
+			outer[files[i].BeginPieceIndex()] = true
+			outer[files[i].EndPieceIndex()-1] = true
+		}
+	}
+	for i, file := range files {
+		switch {
+		case selected[i]:
+		case file.Length() > 0 && (outer[file.BeginPieceIndex()] || outer[file.EndPieceIndex()-1]):
+			kept = append(kept, file)
+		default:
+			unneeded = append(unneeded, file)
+		}
+	}
+	return kept, unneeded
+}
+
+// absentUnselectedFiles returns the unselected files that do not exist under their final name.
+// Opening a finished torrent creates its empty files, and checking it gives a small neighbour its
+// final name. Only those are hidden again: a file that was there already can be the user's own.
+// Added in this fork.
+func (f *Fetcher) absentUnselectedFiles() (absent []*torrent.File) {
+	kept, unneeded := f.unselectedFiles()
+	for _, file := range append(kept, unneeded...) {
+		_, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
+		if _, err := os.Stat(filepath.Join(f.meta.Opts.Path, name)); os.IsNotExist(err) {
+			absent = append(absent, file)
+		}
+	}
+	return absent
+}
+
+// hideFiles gives unselected files their ".part" name. The download is good without that, so a
+// failure is only logged. Added in this fork.
+func (f *Fetcher) hideFiles(files []*torrent.File) {
+	if err := f.changeFiles(files, hideUnselectedFile); err != nil {
+		f.warn(err, "hide unselected torrent files failed")
+	}
+}
+
+// changeFiles runs change for files of the torrent while none of them is open here, because
+// Windows does not rename or remove an open file. Added in this fork.
+func (f *Fetcher) changeFiles(files []*torrent.File, change func(downloadDir, torrentRoot, torrentPath string) error) error {
+	if len(files) == 0 {
+		return nil
+	}
+	changeAll := func() error {
+		for _, file := range files {
 			root, name := torrentFileLayout(f.torrent.Info(), file.FileInfo())
-			if err := removeUnselectedFile(f.meta.Opts.Path, root, name); err != nil {
+			if err := change(f.meta.Opts.Path, root, name); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	// Changed in this fork: Windows does not remove a file that is still open.
-	var err error
-	if f.storage != nil {
-		err = f.storage.alone(remove)
-	} else {
-		err = remove()
+	if f.storage == nil {
+		return changeAll()
 	}
-	return err == nil, err
+	return f.storage.alone(changeAll)
 }
 
 // Match the file storage layout, including its NoName convention for rootless
@@ -602,9 +751,43 @@ func torrentFileLayout(info *metainfo.Info, file metainfo.FileInfo) (root, name 
 	return root, filepath.Join(parts...)
 }
 
+// removeUnselectedFile removes a file under its final and its ".part" name.
+func removeUnselectedFile(downloadDir, torrentRoot, torrentPath string) error {
+	return removeTorrentFile(downloadDir, torrentRoot, torrentPath, "", ".part")
+}
+
+// removeUnselectedPart leaves a file with the final name alone. Added in this fork.
+func removeUnselectedPart(downloadDir, torrentRoot, torrentPath string) error {
+	return removeTorrentFile(downloadDir, torrentRoot, torrentPath, ".part")
+}
+
+// hideUnselectedFile renames a file to its ".part" name. Reading the torrent finds it under both
+// names. An empty file, or one that exists under both names, is removed. Added in this fork.
+func hideUnselectedFile(downloadDir, torrentRoot, torrentPath string) error {
+	if !filepath.IsLocal(torrentPath) {
+		return fmt.Errorf("invalid torrent file path %q", torrentPath)
+	}
+	name := filepath.Join(downloadDir, torrentPath)
+	info, err := os.Lstat(name)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if _, err := os.Lstat(name + ".part"); err == nil || info.Size() == 0 {
+		return removeTorrentFile(downloadDir, torrentRoot, torrentPath, "")
+	}
+	return os.Rename(name, name+".part")
+}
+
+// removeTorrentFile removes a file under its name with each of the suffixes.
 // Preserve the actual torrent root, or the download directory for rootless
 // torrents. Only prune empty directories strictly below that boundary.
-func removeUnselectedFile(downloadDir, torrentRoot, torrentPath string) error {
+func removeTorrentFile(downloadDir, torrentRoot, torrentPath string, suffixes ...string) error {
 	if !filepath.IsLocal(torrentPath) || (torrentRoot != "" && !filepath.IsLocal(torrentRoot)) {
 		return fmt.Errorf("invalid torrent file path %q", torrentPath)
 	}
@@ -614,7 +797,8 @@ func removeUnselectedFile(downloadDir, torrentRoot, torrentPath string) error {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return fmt.Errorf("torrent file %q is outside cleanup root %q", name, root)
 	}
-	for _, candidate := range []string{name, name + ".part"} {
+	for _, suffix := range suffixes {
+		candidate := name + suffix
 		if err := util.SafeRemove(candidate); err != nil {
 			return fmt.Errorf("remove unselected torrent file %q: %w", candidate, err)
 		}
@@ -646,6 +830,9 @@ func (f *Fetcher) isDone() bool {
 func (f *Fetcher) isDoneLocked() bool {
 	if f.meta.Opts == nil || f.torrent == nil {
 		return false
+	}
+	if f.finished {
+		return true
 	}
 	for _, index := range f.meta.Opts.SelectFiles {
 		file := f.torrent.Files()[index]
@@ -690,6 +877,13 @@ func (f *Fetcher) Patch(req *base.Request, opts *base.Options) error {
 
 		if f.torrent != nil {
 			files := f.torrent.Files()
+
+			// Added in this fork: another choice makes a finished torrent download again.
+			if f.finished {
+				f.setFinished(false)
+				f.data.Reselected = true
+				f.torrent.AllowDataDownload()
+			}
 
 			// Cancel all current file downloads first
 			f.torrent.CancelPieces(0, f.torrent.NumPieces())
@@ -741,11 +935,9 @@ func (f *Fetcher) updateRes() {
 	}
 }
 
+// Upload is called for a download that has finished before.
 func (f *Fetcher) Upload() (err error) {
-	if err = f.Start(); err != nil {
-		return err
-	}
-	return nil
+	return f.start(!f.data.Reselected)
 }
 
 func (f *Fetcher) doUpload(fromUpload bool) {
@@ -959,6 +1151,9 @@ type fetcherData struct {
 	SeedBytes int64
 	// SeedTime is the time in seconds to seed after downloading is complete.
 	SeedTime int64
+	// Reselected (added in this fork): other files were chosen after the download had finished, so
+	// some of them can still be missing at the next start.
+	Reselected bool
 }
 
 func closeClient() error {

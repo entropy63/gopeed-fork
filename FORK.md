@@ -23,6 +23,9 @@ changes here are under the same licence.
 - Torrent files are read and written the ordinary way instead of being mapped into memory. Checking and
   seeding large torrents no longer fills the memory of the whole PC. After a start, at most four pieces are
   checked at once over all torrents.
+- A finished torrent only uploads. Its files can be moved or deleted while it seeds: the missing part is no
+  longer uploaded and not downloaded again. An unselected file that shares a piece with a selected one stays
+  as ".part" until the torrent stops seeding or is deleted.
 - A switch in the side bar, "When all downloads finish": Sleep or Shut down (Windows only). One time only,
   after a 60 second countdown with Cancel. Paused downloads hold it up; failed ones and seeding do not.
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,117 +123,162 @@ func TestStartUsesSelectionSubmittedAfterResolve(t *testing.T) {
 	}
 }
 
-func TestWaitCleansUnselectedFilesFromSharedPiece(t *testing.T) {
+// Changed in this fork: a file that shares a piece with a chosen one stays as ".part" until Close.
+func TestWaitCleansUnselectedFiles(t *testing.T) {
 	for _, mode := range []string{"partial", "part only", "both paths", "all", "already removed", "remove error"} {
-		t.Run(mode, func(t *testing.T) {
-			dir := t.TempDir()
-			keepPath := filepath.Join(dir, "bundle", "keep.txt")
-			skipPath := filepath.Join(dir, "bundle", "nested", "skip.txt")
-			if err := os.MkdirAll(filepath.Dir(skipPath), 0755); err != nil {
-				t.Fatal(err)
+		t.Run(mode, func(t *testing.T) { testCleansUnselectedFiles(t, mode, false) })
+	}
+}
+
+func TestCloseCleansUnselectedFilesFromSharedPiece(t *testing.T) {
+	for _, mode := range []string{"partial", "part only", "both paths", "all", "already removed", "remove error"} {
+		t.Run(mode, func(t *testing.T) { testCleansUnselectedFiles(t, mode, true) })
+	}
+}
+
+func testCleansUnselectedFiles(t *testing.T, mode string, shared bool) {
+	t.Helper()
+	dir := t.TempDir()
+	keepPath := filepath.Join(dir, "bundle", "keep.txt")
+	skipPath := filepath.Join(dir, "bundle", "nested", "skip.txt")
+	if err := os.MkdirAll(filepath.Dir(skipPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepPath, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skipPath, []byte("skip"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{Name: "bundle", Files: []metainfo.FileInfo{
+		{Length: 4, Path: []string{"keep.txt"}},
+		{Length: 4, Path: []string{"nested", "skip.txt"}},
+	}}
+	if shared {
+		// Both files occupy the same piece, so downloading keep.txt also writes skip.txt.
+		hash := sha1.Sum([]byte("keepskip"))
+		info.PieceLength, info.Pieces = 16, hash[:]
+	} else {
+		keep, skip := sha1.Sum([]byte("keep")), sha1.Sum([]byte("skip"))
+		info.PieceLength, info.Pieces = 4, append(keep[:], skip[:]...)
+	}
+	storageOpts := storage.NewFileClientOpts{
+		// A mapped file stays open, and Windows does not remove it then.
+		DisableMmap:     true,
+		ClientBaseDir:   dir,
+		TorrentDirMaker: func(baseDir string, _ *metainfo.Info, _ metainfo.Hash) string { return baseDir },
+	}
+	// VerifyDataContext can return before storage finishes marking the piece
+	// complete. Disable automatic part-file promotion so it cannot rename
+	// the .part fixtures that this test creates to exercise cleanup.
+	storageOpts.UsePartFiles.Set(false)
+	store := storage.NewFileOpts(storageOpts)
+	defer store.Close()
+	config := torrent.TestingConfig(t)
+	config.DisableTCP = true
+	config.DisableUTP = true
+	c, err := torrent.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	spec, err := torrent.TorrentSpecFromMetaInfoErr(&metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(&info)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Storage = store
+	tor, _, err := c.AddTorrentSpec(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := tor.VerifyDataContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f := &Fetcher{torrent: tor, meta: &fetcher.FetcherMeta{Opts: &base.Options{Path: dir, SelectFiles: []int{0}}}, data: &fetcherData{}, torrentDropCtx: ctx, torrentDropFunc: cancel, uploadDoneCh: make(chan any, 1)}
+	f.torrentReady.Store(true)
+	f.updateRes()
+	if mode == "all" {
+		f.meta.Opts.SelectFiles = []int{0, 1}
+	}
+	if !f.isDone() {
+		t.Fatal("selected file is not complete")
+	}
+	if mode == "part only" || mode == "both paths" || mode == "all" {
+		if err := os.WriteFile(skipPath+".part", []byte("skip"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "part only" || mode == "already removed" || mode == "remove error" {
+		if err := os.Remove(skipPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "remove error" {
+		if err := os.Mkdir(skipPath, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skipPath, "child"), []byte("preserve"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	present := func() (names []string) {
+		for _, name := range []string{skipPath, skipPath + ".part"} {
+			if _, err := os.Stat(name); err == nil {
+				names = append(names, name)
 			}
-			if err := os.WriteFile(keepPath, []byte("keep"), 0644); err != nil {
-				t.Fatal(err)
+		}
+		return names
+	}
+	err = f.Wait()
+	if ctx.Err() != nil {
+		t.Fatal(ctx.Err())
+	}
+	if shared {
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{skipPath + ".part"}
+		switch mode {
+		case "all":
+			want = []string{skipPath, skipPath + ".part"}
+		case "already removed":
+			want = nil
+		case "remove error":
+			want = []string{skipPath}
+		}
+		if got := present(); !slices.Equal(got, want) {
+			t.Fatalf("files of a shared piece while the torrent is open: %v, want %v", got, want)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else if mode == "remove error" {
+		if err == nil {
+			t.Fatal("cleanup failure was silently ignored")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(keepPath)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("selected file changed: %q, %v", data, err)
+	}
+	if mode == "all" {
+		if _, err := os.Stat(skipPath + ".part"); err != nil {
+			t.Fatalf("selected part file was removed: %v", err)
+		}
+		data, err := os.ReadFile(skipPath)
+		if err != nil || string(data) != "skip" {
+			t.Fatalf("selected file changed: %q, %v", data, err)
+		}
+	} else if mode != "remove error" {
+		for _, removed := range []string{skipPath, skipPath + ".part", filepath.Dir(skipPath)} {
+			if _, err := os.Stat(removed); !os.IsNotExist(err) {
+				t.Fatalf("unselected file or empty directory remains: %s: %v", removed, err)
 			}
-			if err := os.WriteFile(skipPath, []byte("skip"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			// Both files occupy the same piece, so downloading keep.txt also writes skip.txt.
-			hash := sha1.Sum([]byte("keepskip"))
-			info := metainfo.Info{Name: "bundle", PieceLength: 16, Pieces: hash[:], Files: []metainfo.FileInfo{
-				{Length: 4, Path: []string{"keep.txt"}},
-				{Length: 4, Path: []string{"nested", "skip.txt"}},
-			}}
-			storageOpts := storage.NewFileClientOpts{
-				ClientBaseDir:   dir,
-				TorrentDirMaker: func(baseDir string, _ *metainfo.Info, _ metainfo.Hash) string { return baseDir },
-			}
-			// VerifyDataContext can return before storage finishes marking the piece
-			// complete. Disable automatic part-file promotion so it cannot rename
-			// the .part fixtures that this test creates to exercise cleanup.
-			storageOpts.UsePartFiles.Set(false)
-			store := storage.NewFileOpts(storageOpts)
-			defer store.Close()
-			config := torrent.TestingConfig(t)
-			config.DisableTCP = true
-			config.DisableUTP = true
-			c, err := torrent.NewClient(config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer c.Close()
-			spec, err := torrent.TorrentSpecFromMetaInfoErr(&metainfo.MetaInfo{InfoBytes: bencode.MustMarshal(&info)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec.Storage = store
-			tor, _, err := c.AddTorrentSpec(spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := tor.VerifyDataContext(ctx); err != nil {
-				t.Fatal(err)
-			}
-			f := &Fetcher{torrent: tor, meta: &fetcher.FetcherMeta{Opts: &base.Options{Path: dir, SelectFiles: []int{0}}}, data: &fetcherData{}, torrentDropCtx: ctx}
-			f.torrentReady.Store(true)
-			f.updateRes()
-			if mode == "all" {
-				f.meta.Opts.SelectFiles = []int{0, 1}
-			}
-			if !f.isDone() {
-				t.Fatal("selected file is not complete")
-			}
-			if mode == "part only" || mode == "both paths" || mode == "all" {
-				if err := os.WriteFile(skipPath+".part", []byte("skip"), 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if mode == "part only" || mode == "already removed" || mode == "remove error" {
-				if err := os.Remove(skipPath); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if mode == "remove error" {
-				if err := os.Mkdir(skipPath, 0755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(skipPath, "child"), []byte("preserve"), 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			err = f.Wait()
-			if ctx.Err() != nil {
-				t.Fatal(ctx.Err())
-			}
-			if mode == "remove error" {
-				if err == nil {
-					t.Fatal("cleanup failure was silently ignored")
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(keepPath)
-			if err != nil || string(data) != "keep" {
-				t.Fatalf("selected file changed: %q, %v", data, err)
-			}
-			if mode == "all" {
-				if _, err := os.Stat(skipPath + ".part"); err != nil {
-					t.Fatalf("selected part file was removed: %v", err)
-				}
-				data, err := os.ReadFile(skipPath)
-				if err != nil || string(data) != "skip" {
-					t.Fatalf("selected file changed: %q, %v", data, err)
-				}
-			} else if mode != "remove error" {
-				for _, removed := range []string{skipPath, skipPath + ".part", filepath.Dir(skipPath)} {
-					if _, err := os.Stat(removed); !os.IsNotExist(err) {
-						t.Fatalf("unselected file or empty directory remains: %s: %v", removed, err)
-					}
-				}
-			}
-		})
+		}
 	}
 }
 
