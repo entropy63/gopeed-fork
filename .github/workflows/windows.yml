@@ -62,14 +62,14 @@ jobs:
           $built = $LASTEXITCODE
           go vet -tags nosqlite ./pkg/door/ ./pkg/download/
           $vetted = $LASTEXITCODE
-          go test -tags nosqlite -timeout 10m -run Door -v ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
+          go test -tags nosqlite -timeout 10m -run Door -v ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/hls/ ./internal/protocol/bt/ ./pkg/util/
           if ($LASTEXITCODE -ne 0 -or $built -ne 0 -or $vetted -ne 0) { exit 1 }
       - name: All tests of what the door changed below it
         if: ${{ !cancelled() && inputs.only_door }}
         timeout-minutes: 25
         shell: pwsh
         run: |
-          go test -tags nosqlite -timeout 10m ./internal/protocol/http/ ./pkg/util/
+          go test -tags nosqlite -timeout 10m ./internal/protocol/http/ ./internal/protocol/hls/ ./pkg/util/
           $others = $LASTEXITCODE
           go test -tags nosqlite -timeout 10m -v ./internal/protocol/bt/ # its log tells how much memory a large torrent takes
           if ($LASTEXITCODE -ne 0 -or $others -ne 0) { exit 1 }
@@ -84,7 +84,7 @@ jobs:
             exit 0
           }
           $env:CGO_ENABLED = "1"
-          go test -race -tags nosqlite -timeout 20m -run Door ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/bt/ ./pkg/util/
+          go test -race -tags nosqlite -timeout 20m -run Door ./pkg/door/ ./pkg/download/ ./internal/protocol/http/ ./internal/protocol/hls/ ./internal/protocol/bt/ ./pkg/util/
           exit $LASTEXITCODE
       - name: Formatting of the door, for information
         if: ${{ !cancelled() && inputs.only_door }}
@@ -131,7 +131,7 @@ jobs:
         run: |
           go test -tags nosqlite ./pkg/door/ ./pkg/download/ ./pkg/api/ ./pkg/rest/
           $engine = $LASTEXITCODE
-          go test -tags nosqlite -run Door ./internal/protocol/http/ ./pkg/util/
+          go test -tags nosqlite -run Door ./internal/protocol/http/ ./internal/protocol/hls/ ./pkg/util/
           if ($LASTEXITCODE -ne 0 -or $engine -ne 0) { exit 1 }
       - name: Torrent tests
         if: ${{ !cancelled() && !inputs.repeat_remote_test && !inputs.only_door && !inputs.skip_tests }}
