@@ -133,10 +133,10 @@ A reason is `{"code":"…","text":"…"}` with a code from the table at the end.
 
 ```
 {"do":"list","n":1}
-{"v":1,"n":1,"ok":true,"run":"9f86d081884c7d65","counter":318,"full":true,"more":false,"rows":[{"id":"V1StGXR8_Z5jdHi6B-myT","name":"مسلسل","state":"downloading","size":734003200,"done":104857600,"speed":5242880,"files":12,"torrent":true,"added":1798362000000}],"gone":[],"finished":250,"after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}
+{"v":1,"n":1,"ok":true,"canKeep":true,"run":"9f86d081884c7d65","counter":318,"full":true,"more":false,"rows":[{"id":"V1StGXR8_Z5jdHi6B-myT","name":"مسلسل","state":"downloading","size":734003200,"done":104857600,"speed":5242880,"files":12,"torrent":true,"added":1798362000000}],"gone":[],"finished":250,"after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}
 
 {"do":"list","n":2,"run":"9f86d081884c7d65","since":318}
-{"v":1,"n":2,"ok":true,"run":"9f86d081884c7d65","counter":321,"full":false,"more":false,"rows":[],"gone":["4f90d13a42bKwQ2mXn7Lp"],"finished":249,"after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}
+{"v":1,"n":2,"ok":true,"canKeep":true,"run":"9f86d081884c7d65","counter":321,"full":false,"more":false,"rows":[],"gone":["4f90d13a42bKwQ2mXn7Lp"],"finished":249,"after":{"can":true,"action":"nothing","phase":"off","seconds":0,"paused":0,"failed":false}}
 ```
 
 The first time ask without `run` and `since`. Later send back both `run` and `counter` (as `since`) from the last
@@ -144,6 +144,7 @@ answer; then only what changed comes.
 
 | Field | |
 |---|---|
+| `canKeep` | always `true`, in every answer: `cancel` understands `keep`. Missing in a Gopeed Custom from before 1 January 2027 |
 | `run` | another text after every start of Gopeed |
 | `counter` | for the next question |
 | `full` | `true`: forget all rows known so far, this is a new start. It comes at the first question, after a restart of Gopeed, and after a very long pause. While `counter` is still 0 (nothing has ever been in the list) it comes every time |
@@ -233,6 +234,38 @@ If the same download is removed twice at the same moment, one gets the answer ab
 | `folderStays` | `true` if the download has a folder of its own and it is still there, because something else is in it or because files stayed, and also if that cannot be told. Always `false` for a single file without such a folder |
 
 With `ok` the download is off the list in every case, also when files stayed.
+
+### `cancel` with `keep`: an unfinished one off the list, with what is there left on the disk
+
+```
+{"do":"cancel","n":9,"id":"V1StGXR8_Z5jdHi6B-myT","keep":true}
+{"v":1,"n":9,"ok":true}
+```
+
+Stops the download and takes it off the list. Nothing it has written is deleted, moved or renamed. The answer is the
+one of `remove`: only `ok`. It is for the same downloads as `cancel` (everything that is not `finished`, `failed` too),
+with the same codes, and if two do it at the same moment one gets `ok` and the other `no-such`. One that
+has finished by then is `wrong-state`; one that finishes at that very moment goes off the list with its whole file.
+
+`keep` is `true` or `false`. `false`, `null` or left out is the `cancel` above. With any other action `keep` is a
+`bad-request`, like every field that an action does not have.
+
+A Gopeed Custom from before 1 January 2027 does not know `keep`. It answers `bad-request` and does nothing: the
+download goes on and no file is touched. Send `keep` only after a `list` with `canKeep`; without it, offer only the
+`cancel` that deletes.
+
+What is on the disk afterwards:
+
+| Download | |
+|---|---|
+| One that has not begun | nothing |
+| From a web or FTP address | the file under its final name and, if the server told the size, already with its full size. What was not downloaded is empty space in it, so the file looks finished and is not. If the size is not known, the file is as long as what has come. A folder from an FTP address has all its chosen files like this |
+| Torrent | in the torrent's own folder or as its one file. Files that are complete have their final name. The others end in `.part` and reach only as far as their last downloaded piece, with gaps before it. A file that nothing has come for yet can be missing |
+| ED2K | the file under its final name, as long as its last downloaded part reaches, with gaps before it. The library behind it closes the file a little after the answer, and writes what it has received by then, which can take some seconds |
+| Video stream (HLS) | no video file yet, but a folder `.gopeed-hls-…` in the place where it would have been. In it is one file for each downloaded part, `seg-0`, `seg-1` and so on, in the order of the video and not encrypted. Only Gopeed's own list of them, `journal.json`, is removed |
+
+None of this can be continued from the list. The same address added again starts from the beginning, under another
+name if the old file is still there. A torrent added again into the same folder checks what is there and goes on from it.
 
 ### `look`: what is behind a link, a magnet or a torrent
 

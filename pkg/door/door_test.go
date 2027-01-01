@@ -107,6 +107,7 @@ type reply struct {
 	Rows        []row       `json:"rows"`
 	Gone        []string    `json:"gone"`
 	Finished    int         `json:"finished"`
+	CanKeep     bool        `json:"canKeep"`
 	After       *afterState `json:"after"`
 	Page        int         `json:"page"`
 	Pages       int         `json:"pages"`
@@ -754,6 +755,11 @@ func TestDoorDocumentIsComplete(t *testing.T) {
 			t.Errorf("no example of %q", name)
 		}
 	}
+	for _, part := range []string{`"keep":true`, `"canKeep":true`} {
+		if !strings.Contains(doc, part) {
+			t.Errorf("no example of %s", part)
+		}
+	}
 	for code, text := range texts {
 		if !strings.Contains(doc, "| `"+code+"` | "+text+" |") {
 			t.Errorf("the code %q or its sentence is missing", code)
@@ -819,6 +825,142 @@ func TestDoorListEndsAlsoAfterManyRemovals(t *testing.T) {
 	// And from then on it is quiet, also for somebody who knew all of them before.
 	if got := table.since(run, since); got.full || got.more || len(got.views)+len(got.gone) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A caller only says keep after it has seen canKeep, so that is in every list, changed or not.
+func TestDoorEveryListSaysThatKeepIsKnown(t *testing.T) {
+	door, _ := testDoor(t, seed("one", t.TempDir(), "a.bin", base.DownloadStatusPause, 0))
+	first := wantOK(t, door, `{"do":"list"}`)
+	if !first.Full || !first.CanKeep {
+		t.Fatalf("%+v", first)
+	}
+	since := fmt.Sprintf(`{"do":"list","run":%q,"since":%d}`, first.Run, first.Counter)
+	if same := wantOK(t, door, "%s", since); same.Full || len(same.Rows) != 0 || !same.CanKeep {
+		t.Fatalf("%+v", same)
+	}
+	wantOK(t, door, `{"do":"cancel","id":"one","keep":true}`)
+	if empty := wantOK(t, door, "%s", since); empty.Full || !slices.Equal(empty.Gone, []string{"one"}) || !empty.CanKeep {
+		t.Fatalf("%+v", empty)
+	}
+}
+
+func TestDoorCancelWithKeep(t *testing.T) {
+	dir := t.TempDir()
+	var tasks []*download.Task
+	for i, id := range []string{"paused", "failed", "done", "no", "null", "old"} {
+		status := base.DownloadStatusPause
+		switch id {
+		case "failed":
+			status = base.DownloadStatusError
+		case "done":
+			status = base.DownloadStatusDone
+		}
+		tasks = append(tasks, seed(id, dir, id+".bin", status, i))
+	}
+	for _, id := range []string{"paused", "failed", "done"} {
+		if err := os.WriteFile(filepath.Join(dir, id+".bin"), []byte(id), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	door, _ := testDoor(t, tasks...)
+
+	// Nothing but cancel takes it, and only as true, false or null.
+	for _, line := range []string{
+		`{"do":"remove","id":"done","keep":true}`, `{"do":"remove-file","id":"done","keep":true}`, `{"do":"list","keep":true}`,
+		`{"do":"pause","id":"paused","keep":false}`, `{"do":"go-on","id":"paused","keep":true}`, `{"do":"try-again","id":"failed","keep":true}`,
+		`{"do":"cancel","id":"paused","keep":1}`, `{"do":"cancel","id":"paused","keep":"true"}`, `{"do":"cancel","id":"paused","keeps":true}`,
+	} {
+		wantCode(t, codeBadRequest, door, "%s", line)
+	}
+	wantCode(t, codeWrongState, door, `{"do":"cancel","id":"done","keep":true}`)
+	wantCode(t, codeNoSuch, door, `{"do":"cancel","id":"nope","keep":true}`)
+
+	for _, c := range [][2]string{
+		{`{"do":"cancel","n":9,"id":"paused","keep":true}`, `{"v":1,"n":9,"ok":true}`},
+		{`{"do":"cancel","n":9,"id":"failed","keep":true}`, `{"v":1,"n":9,"ok":true}`},
+		{`{"do":"cancel","n":9,"id":"no","keep":false}`, `{"v":1,"n":9,"ok":true,"moved":0,"stayed":0,"folderStays":false}`},
+		{`{"do":"cancel","n":9,"id":"null","keep":null}`, `{"v":1,"n":9,"ok":true,"moved":0,"stayed":0,"folderStays":false}`},
+		{`{"do":"cancel","n":9,"id":"old"}`, `{"v":1,"n":9,"ok":true,"moved":0,"stayed":0,"folderStays":false}`},
+	} {
+		if got := string(door.Answer([]byte(c[0]), nil)); got != c[1]+"\n" {
+			t.Errorf("%s: %s", c[0], got)
+		}
+	}
+	for _, id := range []string{"paused", "failed", "done"} {
+		if data, err := os.ReadFile(filepath.Join(dir, id+".bin")); err != nil || string(data) != id {
+			t.Errorf("%s: %q, %v", id, data, err)
+		}
+	}
+	if got := wantOK(t, door, `{"do":"list"}`); len(got.Rows) != 0 || got.Finished != 1 {
+		t.Fatalf("%+v", got)
+	}
+
+	// This is how a Gopeed Custom from before keep reads the question. It does nothing.
+	older := on(func(*Door, *idAsked) (result, *reason) {
+		t.Error("taken for a question without keep")
+		return &done{}, nil
+	})
+	if _, why := older(door, []byte(`{"do":"cancel","id":"done","keep":true}`)); why == nil || why.Code != codeBadRequest {
+		t.Fatalf("%+v", why)
+	}
+}
+
+func TestDoorCancelWithKeepByTwoAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	var tasks []*download.Task
+	for i := range 30 {
+		tasks = append(tasks, seed(fmt.Sprint(i), dir, fmt.Sprint(i, ".bin"), base.DownloadStatusPause, i))
+	}
+	door, _ := testDoor(t, tasks...)
+	for i := range tasks {
+		answers := make(chan []byte, 2)
+		for range 2 {
+			go func() { answers <- door.Answer(fmt.Appendf(nil, `{"do":"cancel","id":"%d","keep":true}`, i), nil) }()
+		}
+		first, second := read(t, <-answers), read(t, <-answers)
+		if !first.OK {
+			first, second = second, first
+		}
+		if !first.OK || second.Code != codeNoSuch {
+			t.Fatalf("%+v and %+v", first, second)
+		}
+	}
+}
+
+func TestDoorCancelWithKeepWhileItDownloads(t *testing.T) {
+	content := bytes.Repeat([]byte("gopeed"), 200_000)
+	gate := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(&gated{ResponseWriter: w, r: r, gate: gate}, r, "", dayZero, bytes.NewReader(content))
+	}))
+	defer shut(server)
+	door, dir := testDoor(t)
+	id, err := door.engine.CreateDirect(&base.Request{URL: server.URL + "/a.bin"}, &base.Options{Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "a.bin")
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if data, _ := os.ReadFile(file); bytes.HasPrefix(data, content[:6000]) {
+			break
+		}
+		if time.Since(start) > 20*time.Second {
+			t.Fatal("nothing was downloaded")
+		}
+	}
+	wantOK(t, door, `{"do":"cancel","id":%q,"keep":true}`, id)
+	before, err := os.ReadFile(file)
+	if err != nil || len(before) != len(content) || !bytes.HasPrefix(before, content[:6000]) {
+		t.Fatalf("%d bytes, %v", len(before), err)
+	}
+	close(gate)
+	time.Sleep(300 * time.Millisecond)
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("written to afterwards: %v", err)
+	}
+	if got := wantOK(t, door, `{"do":"list"}`); len(got.Rows) != 0 {
+		t.Fatalf("%+v", got.Rows)
 	}
 }
 

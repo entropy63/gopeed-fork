@@ -198,6 +198,8 @@ type listAsked struct {
 
 type listed struct {
 	answer
+	// CanKeep is always true. Whoever sees it knows that cancel understands keep.
+	CanKeep  bool       `json:"canKeep"`
 	Run      string     `json:"run"`
 	Counter  uint64     `json:"counter"`
 	Full     bool       `json:"full"`
@@ -215,7 +217,7 @@ func (door *Door) list(asked *listAsked) (result, *reason) {
 	door.table.update(views)
 	found := door.table.since(asked.Run, asked.Since)
 	out := &listed{
-		Run: door.table.run, Counter: found.counter, Full: found.full, More: found.more,
+		CanKeep: true, Run: door.table.run, Counter: found.counter, Full: found.full, More: found.more,
 		Rows: rowsOf(found.views), Gone: found.gone, After: door.afterNow(),
 	}
 	if out.Gone == nil {
@@ -395,7 +397,27 @@ type removed struct {
 
 func (door *Door) removeFile(asked *idAsked) (result, *reason) { return door.recycle(asked.ID, true) }
 
-func (door *Door) cancel(asked *idAsked) (result, *reason) { return door.recycle(asked.ID, false) }
+type cancelAsked struct {
+	idAsked
+	Keep bool `json:"keep"`
+}
+
+func (door *Door) cancel(asked *cancelAsked) (result, *reason) {
+	if !asked.Keep {
+		return door.recycle(asked.ID, false)
+	}
+	if _, there := door.engine.View(asked.ID); !there {
+		return nil, because(codeNoSuch)
+	}
+	err := door.engine.RemoveKeepingFiles(asked.ID)
+	if errors.Is(err, download.ErrTaskNotFound) { // somebody else was quicker
+		return nil, because(codeNoSuch)
+	}
+	if err != nil {
+		return nil, failed(err)
+	}
+	return &done{}, nil
+}
 
 func (door *Door) recycle(id string, finished bool) (result, *reason) {
 	if _, there := door.engine.View(id); !there {

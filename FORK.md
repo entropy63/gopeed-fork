@@ -30,7 +30,8 @@ changes here are under the same licence.
   after a 60 second countdown with Cancel. Paused downloads hold it up; failed ones and seeding do not.
 - A second, narrow named pipe lets the program Tether show and steer the downloads, for this Windows user on
   this PC only. It knows a short list of actions (docs/tether-door.md), never tells a path, an address or a
-  sign-in, and deletes only a download's own files, into the Recycle Bin. `"tetherDoor": false` in the
+  sign-in, and deletes only a download's own files, into the Recycle Bin. An unfinished download can also
+  leave the list with everything it has written staying where it is. `"tetherDoor": false` in the
   settings closes it.
 - A name in a torrent, a file or an extension can no longer lead out of the download's folder, and on Windows
   a torrent with a name that means a device or a hidden part of a file is refused.
