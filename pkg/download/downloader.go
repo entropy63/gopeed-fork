@@ -1438,13 +1438,14 @@ func (d *Downloader) ContinueOnStartup() error {
 }
 
 func (d *Downloader) Delete(filter *TaskFilter, force bool) error {
-	_, err := d.deleteTasks(filter, force)
+	_, err := d.deleteTasks(filter, force, false)
 	return err
 }
 
 // deleteTasks also returns the tasks that this call took off the list: when two delete the
-// same one, only one of them gets it. Split from Delete in this fork.
-func (d *Downloader) deleteTasks(filter *TaskFilter, force bool) ([]*Task, error) {
+// same one, only one of them gets it. With keepParts the parts of an unfinished video stream stay
+// on the disk too, which Delete removes also without force. Split from Delete in this fork.
+func (d *Downloader) deleteTasks(filter *TaskFilter, force, keepParts bool) ([]*Task, error) {
 	d.lock.Lock()
 	groups := make(map[string]*TaskGroup)
 	if filter == nil || filter.IsEmpty() {
@@ -1509,7 +1510,7 @@ func (d *Downloader) deleteTasks(filter *TaskFilter, force bool) ([]*Task, error
 	d.lock.Unlock()
 	var firstErr error
 	for _, task := range tasks {
-		if err := d.doDelete(task, force); err != nil {
+		if err := d.doDelete(task, force, keepParts); err != nil {
 			// Deletion can fail after removing bucketTask. Keep recovery durable.
 			if saveErr := d.putTaskRecord(task, task.snapshot()); saveErr != nil {
 				d.Logger.Error().Err(saveErr).Msg("restore failed task deletion failed")
@@ -1808,7 +1809,7 @@ func (d *Downloader) RuntimeStatus(id string) (*TaskRuntimeStatus, error) {
 	return result, nil
 }
 
-func (d *Downloader) doDelete(task *Task, force bool) (err error) {
+func (d *Downloader) doDelete(task *Task, force, keepParts bool) (err error) {
 	task.lifetime.deleted.Store(true)
 	task.statusLock.Lock()
 	task.runGeneration++
@@ -1849,9 +1850,14 @@ func (d *Downloader) doDelete(task *Task, force bool) (err error) {
 
 		if task.fetcher != nil {
 			task.lifetime.restoreFetcher.Store(true)
+			if keeper, ok := task.fetcher.(fetcher.PartsKeeper); ok && keepParts { // added in this fork
+				keeper.KeepParts()
+			}
 			if err := task.fetcher.Close(); err != nil {
 				return err
 			}
+		} else if keepParts {
+			d.tidyKeptParts(task)
 		}
 		// Retain recovery state through Close, which can make the fetcher
 		// unusable even on failure. Clear it before removing any file bytes.

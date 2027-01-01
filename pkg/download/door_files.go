@@ -78,9 +78,9 @@ type ownFile struct {
 	size int64
 }
 
-// RemoveWithFiles takes a finished (or, with finished false, an unfinished) download off the
-// list and moves its files to the Recycle Bin.
-func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error) {
+// takeOff stops a finished (or, with finished false, an unfinished) download and takes it off the
+// list. Its files are left alone; for keepParts see deleteTasks.
+func (d *Downloader) takeOff(id string, finished, keepParts bool) (*Task, error) {
 	task := d.GetTask(id)
 	if id == "" || task == nil {
 		return nil, ErrTaskNotFound
@@ -92,12 +92,55 @@ func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error)
 		return nil, ErrUnpackBusy
 	}
 	// Somebody else may be deleting the same one. Only one of them goes on to the files.
-	taken, err := d.deleteTasks(&TaskFilter{IDs: []string{id}}, false)
+	taken, err := d.deleteTasks(&TaskFilter{IDs: []string{id}}, false, keepParts)
 	if err != nil {
 		return nil, err
 	}
 	if !slices.Contains(taken, task) {
 		return nil, ErrTaskNotFound
+	}
+	return task, nil
+}
+
+// RemoveKeepingFiles takes an unfinished download off the list. Everything it has written stays
+// where it is, under the name it has.
+func (d *Downloader) RemoveKeepingFiles(id string) error {
+	_, err := d.takeOff(id, false, true)
+	return err
+}
+
+// tidyKeptParts does for a download that has not run since the program started what Close does for
+// the others: what only the engine can use goes from the parts that stay. The task itself is not
+// touched, and if this fails, a small file is left behind.
+func (d *Downloader) tidyKeptParts(task *Task) {
+	if task.fetcherManager == nil {
+		return
+	}
+	if _, ok := task.fetcherManager.Build().(fetcher.PartsKeeper); !ok {
+		return // restoring some of the others changes the metadata, which others may be reading
+	}
+	saved, restore := task.fetcherManager.Restore()
+	if saved == nil {
+		return
+	}
+	if there, err := d.storage.Get(bucketSave, task.ID, saved); err != nil || !there {
+		return
+	}
+	restored := restore(task.Meta, saved)
+	if keeper, ok := restored.(fetcher.PartsKeeper); ok {
+		keeper.KeepParts()
+		if err := restored.Close(); err != nil {
+			d.Logger.Warn().Err(err).Msgf("tidy the parts of a removed download failed, task id: %s", task.ID)
+		}
+	}
+}
+
+// RemoveWithFiles takes a finished (or, with finished false, an unfinished) download off the
+// list and moves its files to the Recycle Bin.
+func (d *Downloader) RemoveWithFiles(id string, finished bool) (*Removed, error) {
+	task, err := d.takeOff(id, finished, false)
+	if err != nil {
+		return nil, err
 	}
 
 	// From here on nothing of this download starts again, so its names are final.
