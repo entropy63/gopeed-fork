@@ -302,3 +302,58 @@ func TestFetcherE2E_ReMergeOverExistingOutput(t *testing.T) {
 		t.Errorf("stale output was not replaced: %q", got)
 	}
 }
+
+// Close takes the parts with it, unless they are to stay. Then only what nobody else can use goes.
+func TestDoorKeepPartsLeavesTheSegments(t *testing.T) {
+	for name, c := range map[string]struct {
+		keep        bool
+		files, want []string
+	}{
+		"deleted":     {false, []string{"journal.json", "seg-0"}, nil},
+		"kept":        {true, []string{"journal.json", "journal.json.tmp", "seg-0", "seg-1", "seg-2.part"}, []string{"seg-0", "seg-1", "seg-2.part"}},
+		"nothing yet": {true, []string{"journal.json"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "staging")
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range c.files {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(file), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newTestFetcher(t, testConfig())
+			f.state = &fetcherState{StagingID: "test", StagingDir: dir}
+			if c.keep {
+				f.KeepParts()
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(dir)
+			if len(c.want) == 0 {
+				if !os.IsNotExist(err) {
+					t.Fatalf("the folder is still there: %v", err)
+				}
+				return
+			}
+			var got []string
+			for _, entry := range entries {
+				got = append(got, entry.Name())
+			}
+			if strings.Join(got, " ") != strings.Join(c.want, " ") {
+				t.Fatalf("%q, want %q", got, c.want)
+			}
+		})
+	}
+	// One that never ran has no folder, and one that was not looked up has no plan.
+	for _, state := range []*fetcherState{nil, {StagingID: "test"}} {
+		f := newTestFetcher(t, testConfig())
+		f.state = state
+		f.KeepParts()
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

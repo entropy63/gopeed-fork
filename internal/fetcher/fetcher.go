@@ -63,6 +63,14 @@ type MetaTyper interface {
 	TypeOptions()
 }
 
+// PartsKeeper is implemented by fetchers that collect a download in parts beside its file, and
+// delete them in Close. Added in this fork.
+type PartsKeeper interface {
+	// KeepParts makes Close leave the parts on the disk. Only what nobody but the engine can use
+	// goes. It also works on a fetcher that was just restored and has not been set up.
+	KeepParts()
+}
+
 // FetcherMeta defines the meta information of a fetcher.
 type FetcherMeta struct {
 	Req  *base.Request  `json:"req"`

@@ -11,6 +11,11 @@ import (
 	"strconv"
 )
 
+const (
+	journalName       = "journal.json"
+	journalTempSuffix = ".tmp"
+)
+
 // journalFile is the persisted completed-segment ledger. It is bound to the
 // exact download plan: a journal whose fingerprint does not match the current
 // plan is discarded instead of being applied to the wrong segments.
@@ -104,7 +109,7 @@ func saveJournal(run *hlsRun) error {
 	if err != nil {
 		return err
 	}
-	tmp := run.journalPath + ".tmp"
+	tmp := run.journalPath + journalTempSuffix
 	if err := os.WriteFile(tmp, data, 0666); err != nil {
 		return err
 	}

@@ -131,6 +131,7 @@ type Fetcher struct {
 	state          *fetcherState
 	activeRun      *hlsRun
 	closed         bool
+	keepParts      bool // see KeepParts
 	lastStats      Stats
 	lastDownloaded int64
 
@@ -494,6 +495,26 @@ func (f *Fetcher) Pause() error {
 	return nil
 }
 
+// KeepParts is for fetcher.PartsKeeper: Close then leaves the segments that were downloaded, each
+// under the name it has. Added in this fork.
+func (f *Fetcher) KeepParts() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keepParts = true
+}
+
+// dropLedger removes the list of completed segments, and the staging folder if nothing else is in
+// it. A plan that never ran has no folder yet. Added in this fork.
+func dropLedger(stagingDir string) {
+	if stagingDir == "" {
+		return
+	}
+	ledger := filepath.Join(stagingDir, journalName)
+	os.Remove(ledger)
+	os.Remove(ledger + journalTempSuffix)
+	os.Remove(stagingDir) // does nothing to a folder that is not empty
+}
+
 // Close pauses any active run and only removes the staging folder once every
 // run goroutine has stopped writing to it.
 func (f *Fetcher) Close() error {
@@ -501,8 +522,13 @@ func (f *Fetcher) Close() error {
 	f.closed = true
 	run := f.activeRun
 	tempDir := ""
+	keepParts := f.keepParts
 	if f.state != nil {
-		tempDir = f.resolveStagingDirLocked()
+		if keepParts {
+			tempDir = f.state.StagingDir
+		} else {
+			tempDir = f.resolveStagingDirLocked()
+		}
 	}
 	f.mu.Unlock()
 
@@ -513,6 +539,10 @@ func (f *Fetcher) Close() error {
 	}
 	if f.impSession != nil {
 		f.impSession.Clear()
+	}
+	if keepParts {
+		dropLedger(tempDir)
+		return nil
 	}
 	if tempDir != "" {
 		os.RemoveAll(tempDir)
@@ -603,7 +633,7 @@ func (f *Fetcher) prepareRun(run *hlsRun) error {
 	if err := os.MkdirAll(run.tempDir, 0777); err != nil {
 		return err
 	}
-	run.journalPath = filepath.Join(run.tempDir, "journal.json")
+	run.journalPath = filepath.Join(run.tempDir, journalName)
 	if err := loadJournal(run); err != nil {
 		return err
 	}
